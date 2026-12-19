@@ -80,13 +80,13 @@ internal static class TrayFlowTests
             // Simulate an incoming check without outbound calls or preference writes.
             var release = program.GetType("LocalAceSwitch.ReleaseInfo",true);
             var info = Activator.CreateInstance(release, Members, null,
-                new object[]{new Version(4,18,0),"ACE-Mode-Switch-4.18.0-x64.msi",1L,new string('0',64),"模拟更新"},null);
+                new object[]{new Version(4,19,0),"ACE-Mode-Switch-4.19.0-x64.msi",1L,new string('0',64),"模拟更新"},null);
             call("ShowUpdateIndicator",new[]{info});
             foreach(string key in new[]{"tray","trayUpdates"})
             {
                 var target = field(key);
                 var caption = (string)target.GetType().GetProperty("Text").GetValue(target,null);
-                Assert(caption.Contains("4.18.0"),"Missing update in " + key);
+                Assert(caption.Contains("4.19.0"),"Missing update in " + key);
             }
             var panel = (Window)type.GetMethod("UpdatePanel",Members).Invoke(ui,null);
             Assert((string)((Button)panel.Tag).Content == "下载更新", "Download action unavailable");

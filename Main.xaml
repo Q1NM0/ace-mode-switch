@@ -139,7 +139,7 @@
           </Canvas>
         </Border>
         <TextBlock Text="ACE 模式切换" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Margin="10,0,0,0"/>
-        <TextBlock Text="v4.17" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
+        <TextBlock Text="v4.18" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
         <Button x:Name="ExitTool" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="退出工具" ToolTip="完全退出，已保存的模式继续生效"/>
         <Border DockPanel.Dock="Right" Width="1" Height="15" Background="{StaticResource Hairline}" Margin="6,0"/>
         <Button x:Name="Updates" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="检查更新" ToolTip="检查软件和识别规则更新"/>

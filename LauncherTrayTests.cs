@@ -63,9 +63,53 @@ namespace LocalAceSwitch
             LauncherRules.Publish(LauncherRules.BuiltIn);
             Console.WriteLine("PASS supplemental launcher identity, consent binding, menu constraints and withdrawal");
         }
+        private static void Dedicated(string title,string file,string product,string original,string signer,
+            TrayProtocol protocol,string exit)
+        {
+            var item=new ExitTarget {Path=@"E:\Launcher\"+file,Name=title,Tray=true,Special=true,
+                Pid=37,Icon=1,Started=10,Window=new IntPtr(45),Protocol=protocol};
+            bool extra;
+            LauncherRules.Entry entry;
+            Check(DedicatedLaunchers.Identify(item.Path,product,original,signer,protocol)==title &&
+                ExitWindows.MatchDedicated(item,product,original,signer,protocol,out entry,out extra) &&
+                !extra && entry==null && LauncherTray.Accepts(item,exit) && LauncherTray.Accepts(item,"退出"),
+                title+" dedicated launcher");
+            foreach(var label in new[]{"退出登录","退出账号","退出游戏","Exit Game","Log Out","Sign Out","Quit...","退出 "})
+                Check(!LauncherTray.Accepts(item,label),"unsafe menu "+label);
+            Check(!ExitWindows.MatchDedicated(item,product,original,signer+" X",protocol,out entry,out extra) &&
+                !ExitWindows.MatchDedicated(item,product,file,signer,protocol,out entry,out extra) &&
+                !ExitWindows.MatchDedicated(item,product,null,signer,protocol,out entry,out extra) &&
+                !ExitWindows.MatchDedicated(item,"other",original,signer,protocol,out entry,out extra) &&
+                !ExitWindows.MatchDedicated(item,product,original,signer,TrayProtocol.Native,out entry,out extra),
+                title+" mismatched identity");
+            Check(!ExitWindows.DistinctLaunchers(new List<ExitTarget>{item,item}).Any(),"ambiguous tray owner");
+            item.Special=false;
+            Check(!ExitWindows.MatchDedicated(item,product,original,signer,protocol,out entry,out extra),"generic filename gate");
+            item.Special=true;
+            item.Shared=true;
+            Check(!LauncherTray.Accepts(item,exit),"no platform dispatch");
+            item.Shared=false;
+            item.Path=@"E:\Other\"+file;
+            item.Game=true;
+            Check(!LauncherTray.Accepts(item,exit),"no game dispatch");
+            item.Game=false;
+            foreach(var root in new[]{@"E:\Steam\client\",@"E:\AntiCheatExpert\",@"E:\SGuard\"})
+            {
+                item.Path=root+file;
+                Check(!ExitWindows.MatchDedicated(item,product,original,signer,protocol,out entry,out extra) &&
+                    ExitWindows.Candidates(new List<GameInfo>(),new[]{item.Path}).Count==0,"excluded path "+root);
+            }
+        }
         internal static int Main()
         {
             CheckAdapters();
+            Dedicated("鸣潮","launcher_main.exe","鸣潮","launcher_main.dll","广州库洛科技有限公司",TrayProtocol.WinForms,"退出");
+            Dedicated("Wuthering Waves","launcher_main.exe","Wuthering Waves","launcher_main.dll",
+                "KURO TECHNOLOGY (HONG KONG) CO., LIMITED",TrayProtocol.WinForms,"Exit");
+            Dedicated("卡拉彼丘","CalabiYau.exe","LauncherGUI","LauncherGUI.exe","深圳市创梦天地科技有限公司",TrayProtocol.Qt,"退出");
+            Dedicated("Strinova","Strinova.exe","LauncherGUI","LauncherGUI.exe","Shenzhen iDreamsky Technology Co., Ltd.",TrayProtocol.Qt,"Quit");
+            Dedicated("异环国际版 (NTE)","NTEGlobalGame.exe","NTE Launcher","GameLauncher.exe","N2E Entertainment PTE. LTD.",TrayProtocol.Qt,"Exit");
+            Console.WriteLine("PASS five built-in tray identities, protocol, menu, isolation and duplicates");
             var delta = new GameInfo { Name="三角洲行动", Root=@"E:\朋友的游戏\三角洲行动",
                 Evidence=@"E:\朋友的游戏\三角洲行动\DeltaForce\Binaries\Win64\AntiCheatExpert\ACE-Setup64.exe" };
             string df = delta.Root + @"\Launcher\df_launcher.exe";

@@ -26,7 +26,7 @@ namespace LocalAceSwitch
                 var info = online ? UpdateClient.Check(token) :
                     UpdateFeed.Verify(File.ReadAllBytes(Path.Combine(args[0],"latest.txt")),FeedKey.Xml);
                 if (info.IsNewer(UpdateClient.Current) || info.Version.ToString(3) != UpdateClient.Current.ToString(3)
-                    || !info.IsNewer(new Version(4,16,0,0))) throw new Exception("Wrong release version");
+                    || !info.IsNewer(new Version(4,17,0,0))) throw new Exception("Wrong release version");
                 byte[] data = online ? UpdateClient.Download(info,token,null) :
                     File.ReadAllBytes(Path.Combine(args[0],info.FileName));
                 if (online && args.Length == 2 && !File.ReadAllBytes(args[1]).SequenceEqual(data))

@@ -21,10 +21,10 @@ namespace LocalAceSwitch
         {
             var body = new StackPanel();
             var boxes = new List<CheckBox>();
-            bool launcherOnly = targets.Count == 1 && !targets[0].Game && !targets[0].Shared && !targets[0].OnlineOnly &&
+            bool launcherOnly = targets.Count == 1 && !targets[0].Game && !targets[0].Shared && !targets[0].OnlineOnly && !targets[0].Special &&
                 state.Components.GameProcesses>0 &&
                 state.Components.CountAt(targets[0].Path)==state.Components.GameProcesses;
-            bool optional = !CanAssist && targets.Count==1 && targets[0].Shared;
+            bool optional = !CanAssist && targets.All(t=>t.Shared || t.Special);
             bool hasTray = targets.Any(t => t.Tray);
             if (targets.Count > 0)
             {
@@ -38,6 +38,7 @@ namespace LocalAceSwitch
                     file.FontSize = 12;
                     info.Children.Add(file);
                     if (target.OnlineOnly) info.Children.Add(Line("在线适配　·　请确认后勾选",Muted));
+                    if (target.Special) info.Children.Add(Line("已核对启动器签名　·　请确认后勾选",Muted));
                     var box = new CheckBox { Content=info, ToolTip=target.Path, IsChecked=launcherOnly,
                         VerticalContentAlignment=VerticalAlignment.Center, Margin=new Thickness(0,12,0,2),
                         Padding=new Thickness(7,0,0,0) };
@@ -132,7 +133,7 @@ namespace LocalAceSwitch
                     {
                         if (result == ExitResult.TimedOut)
                         {
-                            var pending=approved.FirstOrDefault(t=>t.Tray && (t.Shared ? ExitWindows.StillOpen(t) :
+                            var pending=approved.FirstOrDefault(t=>t.Tray && (t.Shared || t.Special ? ExitWindows.StillOpen(t) :
                                 after.Components.CountAt(t.Path)>0));
                             SetMessage("等待超时，模式未更改。" + (pending==null ? ExitAssist.Remaining(after.Components,target) :
                                 "请从托盘手动退出 " + pending.Name + "，再刷新。"),false);

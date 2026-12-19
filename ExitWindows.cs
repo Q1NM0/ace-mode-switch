@@ -16,7 +16,7 @@ namespace LocalAceSwitch
         internal string Name, Path;
         internal int Pid;
         internal bool Game;
-        internal bool Tray, Shared;
+        internal bool Tray, Shared, Special;
         internal bool OnlineOnly;
         internal LauncherRules.Entry Adapter;
         internal TrayProtocol Protocol;
@@ -110,6 +110,15 @@ namespace LocalAceSwitch
                     if (game.TrayLauncher != null) Add(list,game,game.TrayLauncher,false,true);
                 }
             }
+            foreach (var path in paths)
+            {
+                if (!DedicatedLaunchers.IsClient(Path.GetFileName(path)) || PlatformPath(path) ||
+                    ProtectedPath.IsMatch(path) || games.Any(g=>Same.Equals(g.Launcher,path))) continue;
+                var owners=games.Where(g=>!String.IsNullOrEmpty(g.Root) &&
+                    path.StartsWith(g.Root+"\\",StringComparison.OrdinalIgnoreCase)).ToList();
+                if (owners.Count>1 || owners.Any(g=>g.IsValorant || !String.IsNullOrEmpty(g.SteamId))) continue;
+                list.Add(new ExitTarget {Path=path,Name=Path.GetFileNameWithoutExtension(path),Special=true,Tray=true});
+            }
             return list.GroupBy(t => t.Path,Same).Where(g => g.Count() == 1).Select(g => g.First()).ToList();
         }
 
@@ -145,7 +154,11 @@ namespace LocalAceSwitch
             onlineOnly=false;
             if (item.Game || item.Shared || protocol==TrayProtocol.None || String.IsNullOrWhiteSpace(publisher) ||
                 String.IsNullOrWhiteSpace(product) || SharedPlatform.IsMatch(product) || SharedPlatform.IsMatch(item.Name) ||
-                PlatformPath(item.Path) || ProtectedPath.IsMatch(item.Path) ||
+                PlatformPath(item.Path) || ProtectedPath.IsMatch(item.Path)) return false;
+            if (item.Special)
+                return item.Tray && !item.OnlineOnly && item.Adapter==null &&
+                    DedicatedLaunchers.Identify(item.Path,product,original,publisher,protocol)!=null;
+            if (protocol==TrayProtocol.WinForms ||
                 (!String.IsNullOrEmpty(original) && !Same.Equals(original,Path.GetFileName(item.Path)))) return false;
             bool tencent=Same.Equals(publisher,"Tencent Technology (Shenzhen) Company Limited");
             if (Delta(item.Name) && !tencent) return false;
@@ -159,11 +172,21 @@ namespace LocalAceSwitch
             adapter=null;
             onlineOnly=false;
             bool tray=protocol!=TrayProtocol.None;
+            if (protocol==TrayProtocol.WinForms && !item.Special) return false;
             if (!Same.Equals(GameCatalog.Local(item.Path,false),item.Path)) return false;
             using (var file = File.Open(item.Path, FileMode.Open, FileAccess.Read, FileShare.Read))
             {
                 if (!item.Game)
                 {
+                    if (item.Special)
+                    {
+                        var meta=FileVersionInfo.GetVersionInfo(item.Path);
+                        string signerName=ClientInfo.VerifiedPublisher(file);
+                        if (!MatchDedicated(item,meta.ProductName,meta.OriginalFilename,signerName,protocol,
+                            out adapter,out onlineOnly)) return false;
+                        item.Name=DedicatedLaunchers.Identify(item.Path,meta.ProductName,meta.OriginalFilename,signerName,protocol);
+                        return DedicatedLaunchers.Companion(item.Path,item.Name);
+                    }
                     if (item.Shared)
                     {
                         var meta=FileVersionInfo.GetVersionInfo(item.Path);
@@ -239,7 +262,7 @@ namespace LocalAceSwitch
                 expected.Started == live.Started && Same.Equals(expected.Path,live.Path) &&
                 expected.Name == live.Name && expected.Game == live.Game &&
                 expected.Shared == live.Shared && expected.Tray == live.Tray && expected.Icon == live.Icon &&
-                expected.OnlineOnly==live.OnlineOnly &&
+                expected.OnlineOnly==live.OnlineOnly && expected.Special==live.Special &&
                 (expected.Adapter==null ? live.Adapter==null : live.Adapter!=null &&
                     live.Adapter.Identity==expected.Adapter.Identity && LauncherRules.Active.Contains(expected.Adapter)) &&
                 expected.Protocol == live.Protocol && (!expected.Shared || expected.Tray) &&
@@ -286,13 +309,15 @@ namespace LocalAceSwitch
             else if (window != process.MainWindowHandle || !Visible(process,window)) return null;
             return new ExitTarget { Pid = process.Id, Started = started, Window = window, Name = candidate.Name,
                 Path = candidate.Path, Game = candidate.Game, Tray=tray, Icon=icon, Protocol=protocol, Shared=candidate.Shared,
-                Adapter=adapter,OnlineOnly=onlineOnly };
+                Special=candidate.Special,Adapter=adapter,OnlineOnly=onlineOnly };
         }
 
         internal static List<ExitTarget> Find(bool games,bool shared,IEnumerable<string> activePaths)
         {
             var result = new List<ExitTarget>();
-            var candidates = games ? Candidates(GameCatalog.Scan(),activePaths) : new List<ExitTarget>();
+            var paths=(games ? activePaths : null) ?? new string[0];
+            if (games || shared) paths=paths.Concat(DedicatedLaunchers.RunningPaths());
+            var candidates = Candidates(games ? GameCatalog.Scan() : new List<GameInfo>(),paths);
             if (shared)
                 foreach (var path in WeGameRegistration.Paths())
                     if (!ProtectedPath.IsMatch(path))
@@ -323,6 +348,7 @@ namespace LocalAceSwitch
             // windows, offer only the single verified icon owner. Ambiguity blocks it.
             return targets.Where(x => {
                 if (x.Game) return true;
+                if (x.Special) return x.Tray && targets.Count(y=>y.Special && Same.Equals(x.Name,y.Name))==1;
                 if (x.Shared) return x.Tray && targets.Count(y => y.Shared) == 1;
                 int icons = targets.Count(y => y.Tray && Same.Equals(x.Path,y.Path));
                 return icons == 0 || (icons == 1 && x.Tray);

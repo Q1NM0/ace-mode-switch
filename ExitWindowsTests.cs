@@ -22,6 +22,19 @@ namespace LocalAceSwitch
 
         internal static int Main()
         {
+            const string klbq=@"F:\游戏\卡拉彼丘\CalabiYau.exe";
+            var cn = new GameInfo { Name="卡拉彼丘",Root=@"F:\游戏\卡拉彼丘",
+                Evidence=@"F:\游戏\卡拉彼丘\Game\AntiCheatExpert\ACE-Setup64.exe" };
+            Check(ExitWindows.Candidates(new List<GameInfo>{cn},new[]{klbq}).Any(
+                item=>item.Tray && !item.Game && !item.Shared && item.Path==klbq),"CalabiYau launcher missing");
+            var picked=ExitWindows.Candidates(new List<GameInfo>{cn},new[]{klbq}).Single(x=>x.Special);
+            bool online;
+            LauncherRules.Entry adapter;
+            Check(ExitWindows.MatchDedicated(picked,"LauncherGUI","LauncherGUI.exe","深圳市创梦天地科技有限公司",
+                TrayProtocol.Qt,out adapter,out online) && adapter==null && !online,"signed CalabiYau metadata");
+            string split=@"H:\启动器\鸣潮\3.0.1.0\launcher_main.exe";
+            Check(ExitWindows.Candidates(new List<GameInfo>{cn},new[]{split,split}).Count(x=>x.Special && x.Path==split)==1,
+                "separate launcher folder");
             var v = new GameInfo { IsValorant = true, Root = @"D:\Example\VALORANT", Name = "无畏契约",
                 Launcher = @"D:\Example\ACLOS\aclos-launcher.exe",
                 Evidence = @"D:\Example\VALORANT\live\ShooterGame\Binaries\Win64\AntiCheatExpert\ACE-Setup64.exe" };

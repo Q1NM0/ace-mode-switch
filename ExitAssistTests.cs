@@ -73,6 +73,21 @@ namespace LocalAceSwitch
             status=ExitAssist.Run(Mode.Daily,new[]{launcher},CancellationToken.None,() => denied.Report(),
                 item => {throw new Exception();},delegate {});
             Check(status==ExitResult.Uncertain,"no request on access error");
+            var separate=new ExitTarget { Pid=10,Name="鸣潮",Special=true,Tray=true };
+            calls=scans=0;
+            status=ExitAssist.Run(Mode.Daily,new[]{separate},CancellationToken.None,
+                () => {scans++;return tray;},item=>{calls++;return true;},delegate {},3000,1,item=>calls==0);
+            Check(status==ExitResult.Ready && calls==1 && scans==2,"launcher installed on another drive exits and is rechecked");
+            calls=0;
+            status=ExitAssist.Run(Mode.Daily,new[]{separate},CancellationToken.None,
+                () => tray,item=>{calls++;return false;},delegate {},45,1,item=>true);
+            Check(status==ExitResult.TimedOut && calls==1,"declining a menu action cannot fall back to forced exit");
+            status=ExitAssist.Run(Mode.Daily,new[]{separate},CancellationToken.None,
+                () => tray,item=>{throw new Exception();},delegate {},3000,1,item=>false);
+            Check(status==ExitResult.Ready,"already closed launcher");
+            status=ExitAssist.Run(Mode.Daily,new[]{separate},CancellationToken.None,
+                () => unknown,item=>{throw new Exception();},delegate {},3000,1,item=>true);
+            Check(status==ExitResult.Uncertain,"no new request on uncertain inspection");
             Console.WriteLine("PASS permissions, confirmation scope, refusal, cancellation, wait, timeout and recheck");
             return 0;
         }

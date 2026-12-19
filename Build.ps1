@@ -15,7 +15,7 @@ try {
     if ($LASTEXITCODE) { throw 'Verification build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.ComponentReportTests /out:ComponentReportTests.exe @backend ComponentReportTests.cs
     if ($LASTEXITCODE) { throw 'Component report test build failed.' }
-    $exitSupport = '/r:UIAutomationClient.dll','/r:UIAutomationTypes.dll','LauncherTray.cs','ExitWindows.cs','WeGameRegistration.cs','LauncherRules.cs'
+    $exitSupport = '/r:UIAutomationClient.dll','/r:UIAutomationTypes.dll','LauncherTray.cs','ExitWindows.cs','WeGameRegistration.cs','LauncherRules.cs','DedicatedLaunchers.cs'
     & $compiler @common /target:exe /main:LocalAceSwitch.WeGameTests /out:WeGameTests.exe @backend WeGameRegistration.cs WeGameTests.cs
     if ($LASTEXITCODE) { throw 'WeGame tests build failed.' }
     & $compiler @common @wpf /target:exe /main:LocalAceSwitch.ExitAssistTests /out:ExitAssistTests.exe @backend @exitSupport Diagnostics.cs ExitAssist.cs ExitAssistTests.cs

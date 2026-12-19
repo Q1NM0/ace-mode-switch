@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日常使用和游戏前切换启动设置。点选模式可以先看变更清单，确认后才会应用。
 
-**[下载 4.17 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.17.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
+**[下载 4.18 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.18.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
 
 ## 开始使用
 
@@ -30,6 +30,19 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 国服《无畏契约》登录器曾成功实机退出。其他游戏（含《三角洲行动》）和 WeGame 的兼容性取决于客户端版本。4.16 使用模拟程序测试了 Electron、Qt 和 Windows 标准菜单的退出流程。找不到图标、菜单不受支持或存在多个退出项时，请从托盘手动退出。
 
 工具不强关进程，不会停止服务或卸载驱动。Steam 等其他共享平台不接收请求。更新规则本身不会关闭任何程序。
+
+### 4.18 新增的托盘启动器
+
+| 独立启动器 | 可识别的退出菜单 |
+| --- | --- |
+| 鸣潮国服、Wuthering Waves | 退出、Exit |
+| 卡拉彼丘国服 | 退出 |
+| Strinova | 退出、Quit |
+| 异环国际版（NTE） | 退出、Exit |
+
+这些适配内置在程序中，升级后「启动器适配」仍可显示 L2 的 8 条在线规则。切回日常模式时，启动器和游戏分盘安装也能分别核对。在「协助退出」中确认名称与路径，勾选要退出的启动器，点「请求退出」。未勾选的启动器不会收到请求。
+
+程序会验证当前账户、托盘图标归属、启动器及同目录配套文件的签名和产品信息。缺少配套文件、菜单文字变化或退出项不唯一时，请从启动器手动退出。已核对五种官方文件组合并用自建通知图标和模拟菜单测试，实际游戏客户端仍需按发行版本验证。详见 [DedicatedLaunchers.cs](DedicatedLaunchers.cs)。
 
 ### 启动器适配和组件识别规则
 
@@ -61,13 +74,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ## 下载校验
 
-4.17 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
+4.18 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.17.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.18.0-x64.exe
 ```
 
-该版本 EXE 的 SHA-256 为 `8A4CC2705E7BB5CCCA194B601050697D02B8D93775D5CBCF1E09A3E6D19534A2`。自行编译会生成新的包标识，文件哈希会不同。
+该版本 EXE 的 SHA-256 为 `92EF55F035B4DAC77660D454A923EF3B0E921B0AB76E48B93E7BC8EC4E64F140`。自行编译会生成新的包标识，文件哈希会不同。
 
 ## 构建和测试
 

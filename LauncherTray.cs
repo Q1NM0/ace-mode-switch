@@ -10,7 +10,7 @@ using System.Windows.Automation;
 
 namespace LocalAceSwitch
 {
-    internal enum TrayProtocol { None, Electron, Qt, Native }
+    internal enum TrayProtocol { None, Electron, Qt, Native, WinForms }
 
     internal static class LauncherTray
     {
@@ -64,6 +64,8 @@ namespace LocalAceSwitch
         {
             if (name==HostClass) return TrayProtocol.Electron;
             if (Regex.IsMatch(name,@"^Qt[56][A-Za-z0-9_]*TrayIconMessageWindowClass$")) return TrayProtocol.Qt;
+            if (Regex.IsMatch(name,@"\AWindowsForms10\.Window\.0\.app\.0\.[0-9a-fA-F]+_r[0-9]+_ad[0-9]+\z",
+                RegexOptions.CultureInvariant)) return TrayProtocol.WinForms;
             return TrayProtocol.Native;
         }
 
@@ -85,7 +87,7 @@ namespace LocalAceSwitch
                 {
                     if (!Icon(window,id,out bounds)) continue;
                     if (kind==TrayProtocol.Native && IsWindowVisible(window)) continue;
-                    if (found!=IntPtr.Zero || (kind==TrayProtocol.Electron && id==0) ||
+                    if (found!=IntPtr.Zero || ((kind==TrayProtocol.Electron || kind==TrayProtocol.WinForms) && id==0) ||
                         (kind==TrayProtocol.Qt && id!=0) || (kind!=TrayProtocol.Native && IsWindowVisible(window)))
                     { ambiguous=true; return IntPtr.Zero; }
                     found=window;
@@ -118,6 +120,8 @@ namespace LocalAceSwitch
         internal static bool Accepts(ExitTarget target,string label)
         {
             if (target.Game || !target.Tray) return false;
+            if (target.Protocol==TrayProtocol.WinForms && !FormsClient(target)) return false;
+            if (target.Special) return !target.Shared && DedicatedLaunchers.Accepts(target,label);
             var adapter=target.Adapter;
             bool builtin=!target.OnlineOnly && (IsExitName(label,target.Shared) ||
                 (!target.Shared && label=="退出无畏契约登录器" && target.Name=="无畏契约" &&
@@ -138,14 +142,34 @@ namespace LocalAceSwitch
                 name=="Exit Launcher" || name=="Quit Launcher";
         }
 
-        private static bool MenuWindow(IntPtr hwnd,int pid)
+        private static bool FormsClient(ExitTarget target)
+        {
+            return target.Special && target.Tray && !target.Game && !target.Shared && target.Adapter==null &&
+                String.Equals(System.IO.Path.GetFileName(target.Path),"launcher_main.exe",StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static bool MenuWindow(IntPtr hwnd,ExitTarget target)
         {
             int owner;
-            if (!IsWindowVisible(hwnd) || GetWindowThreadProcessId(hwnd,out owner)==0 || owner!=pid) return false;
+            if (!IsWindowVisible(hwnd)) return false;
+            uint thread=GetWindowThreadProcessId(hwnd,out owner);
+            if (thread==0 || owner!=target.Pid) return false;
             string cls=ClassName(hwnd);
-            if (cls=="#32768")
-                return GetWindowThreadProcessId(GetForegroundWindow(),out owner)!=0 && owner==pid;
-            return cls=="Chrome_WidgetWin_2" ||
+            if (target.Protocol==TrayProtocol.WinForms)
+            {
+                // NotifyIcon.ShowContextMenu sets the hidden host to the foreground.
+                // Match only that UI thread's ContextMenuStrip (with/without CS_DROPSHADOW).
+                if (!FormsClient(target) || GetForegroundWindow()!=target.Window ||
+                    GetWindowThreadProcessId(target.Window,out owner)!=thread || owner!=target.Pid) return false;
+                string host=ClassName(target.Window);
+                return Protocol(host)==TrayProtocol.WinForms &&
+                    (cls==host.Replace(".Window.0.",".Window.20808.") || cls==host.Replace(".Window.0.",".Window.808."));
+            }
+            if (target.Special && (target.Protocol!=TrayProtocol.Qt ||
+                GetWindowThreadProcessId(target.Window,out owner)!=thread || owner!=target.Pid)) return false;
+            if ((target.Special || cls=="#32768") &&
+                (GetWindowThreadProcessId(GetForegroundWindow(),out owner)==0 || owner!=target.Pid)) return false;
+            return cls=="#32768" || (!target.Special && cls=="Chrome_WidgetWin_2") ||
                 Regex.IsMatch(cls,@"^Qt[56][A-Za-z0-9_]*QWindowPopup(?:DropShadow)?(?:SaveBits)?(?:OwnDC)?(?:Icon)?$");
         }
 
@@ -158,8 +182,8 @@ namespace LocalAceSwitch
             return items.Cast<AutomationElement>().Where(x => ExitItem(x,target)).ToList();
         }
 
-        // The framework-specific callbacks come from Electron notify_icon_host.cc
-        // and Qt qwindowssystemtrayicon.cpp. For other hosts only request the
+        // The framework-specific callbacks come from Electron notify_icon_host.cc,
+        // Qt qwindowssystemtrayicon.cpp and .NET 8 NotifyIcon.cs. For other hosts only request the
         // standard Windows context menu. Never send menu IDs, key presses or clicks.
         private static bool OpenMenu(ExitTarget target)
         {
@@ -168,8 +192,13 @@ namespace LocalAceSwitch
             var hwnd=target.Window;
             if (!Icon(hwnd,target.Icon,out box) || GetWindowThreadProcessId(hwnd,out owner)==0 ||
                 owner!=target.Pid || Protocol(ClassName(hwnd))!=target.Protocol) return false;
+            if (target.Protocol==TrayProtocol.WinForms && (!FormsClient(target) || target.Icon==0)) return false;
+            if (target.Special && (target.Shared || target.OnlineOnly || target.Adapter!=null ||
+                (target.Protocol!=TrayProtocol.WinForms && target.Protocol!=TrayProtocol.Qt))) return false;
             // Only the selected client may bring its own popup or confirmation to the front.
             AllowSetForegroundWindow(target.Pid);
+            if (target.Protocol==TrayProtocol.WinForms)
+                return PostMessage(hwnd,0x0800,new UIntPtr(target.Icon),new IntPtr(0x0205));
             if (target.Protocol==TrayProtocol.Electron)
                 return PostMessage(hwnd,0x8001,new UIntPtr(target.Icon),new IntPtr(0x0204));
             int x=box.Left+(box.Right-box.Left)/2,y=box.Top+(box.Bottom-box.Top)/2;
@@ -193,7 +222,7 @@ namespace LocalAceSwitch
             var timer = Stopwatch.StartNew();
             while (timer.ElapsedMilliseconds < 3000 && !stop.WaitHandle.WaitOne(120))
             {
-                var menus = Windows(pid).Where(w => !before.Contains(w) && MenuWindow(w,pid)).ToList();
+                var menus = Windows(pid).Where(w => !before.Contains(w) && MenuWindow(w,target)).ToList();
                 if (menus.Count == 0) continue;
                 if (menus.Count != 1) return false;
                 IntPtr menu = menus[0];
@@ -203,12 +232,12 @@ namespace LocalAceSwitch
                 string expected=exits[0].Current.Name;
                 if (!Accepts(target,expected) || stop.IsCancellationRequested || !verify() ||
                     stop.IsCancellationRequested || timer.ElapsedMilliseconds >= 5000 ||
-                    !Windows(pid).Where(w => !before.Contains(w) && MenuWindow(w,pid)).SequenceEqual(new[]{menu})) return false;
+                    !Windows(pid).Where(w => !before.Contains(w) && MenuWindow(w,target)).SequenceEqual(new[]{menu})) return false;
                 var live = ExitItems(menu,target);
                 object action;
                 if (live.Count != 1 || !Automation.Compare(exits[0],live[0]) ||
                     !live[0].TryGetCurrentPattern(InvokePattern.Pattern,out action) ||
-                    !MenuWindow(menu,pid) || !ExitItem(live[0],target) || live[0].Current.Name!=expected ||
+                    !MenuWindow(menu,target) || !ExitItem(live[0],target) || live[0].Current.Name!=expected ||
                     timer.ElapsedMilliseconds >= 5000 || stop.IsCancellationRequested) return false;
                 ((InvokePattern)action).Invoke();
                 return true;

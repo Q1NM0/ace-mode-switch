@@ -46,6 +46,9 @@ namespace LocalAceSwitch
             int refused = 0;
             var requested = approved.ToList();
             var platforms = requested.Where(x => x.Shared).ToList();
+            var dedicated = requested.Where(x=>x.Special).ToList();
+            if (dedicated.Any(x=>x.Shared || x.Game || !x.Tray || platformOpen==null))
+                return ExitResult.Uncertain;
             if (platforms.Count>1 || (platforms.Count>0 && (platformOpen==null || target!=Mode.Daily ||
                 !platforms[0].Tray || platforms[0].Game))) return ExitResult.Uncertain;
             bool sharedSent=false;
@@ -58,14 +61,16 @@ namespace LocalAceSwitch
                 if (state==ExitResult.Uncertain) return state;
                 var shared=platforms.SingleOrDefault();
                 bool platformActive=shared!=null && platformOpen(shared);
-                if (state==ExitResult.Ready && !platformActive) return state;
+                var running=dedicated.Where(x=>platformOpen(x)).ToList();
+                if (state==ExitResult.Ready && !platformActive && running.Count==0) return state;
                 if (timer.ElapsedMilliseconds >= timeoutMs) return ExitResult.TimedOut;
-                if (first && current.GameActive)
+                if (first)
                 {
                     // Never close a replacement window or an application that appeared later.
                     var sent = new HashSet<int>();
                     foreach (var item in requested.Where(x => !x.Shared).OrderByDescending(x => x.Game))
                     {
+                        if (item.Special ? !running.Contains(item) : !current.GameActive) continue;
                         if (stop.IsCancellationRequested) return ExitResult.Cancelled;
                         if (timer.ElapsedMilliseconds >= timeoutMs) return ExitResult.TimedOut;
                         if (sent.Add(item.Pid) && !request(item))
@@ -77,7 +82,7 @@ namespace LocalAceSwitch
                 }
                 first = false;
                 // A shared platform might still be needed for a running game.
-                if (platformActive && !sharedSent && !current.GameActive)
+                if (platformActive && !sharedSent && !current.GameActive && running.Count==0)
                 {
                     if (stop.IsCancellationRequested) return ExitResult.Cancelled;
                     sharedSent=true;
@@ -86,8 +91,10 @@ namespace LocalAceSwitch
                 if (stop.IsCancellationRequested) return ExitResult.Cancelled;
                 int left = timeoutMs - (int)timer.ElapsedMilliseconds;
                 if (left <= 0) return ExitResult.TimedOut;
-                var refusedItem=refusedTrays.FirstOrDefault(t=>t.Shared ? platformActive : current.CountAt(t.Path)>0);
+                var refusedItem=refusedTrays.FirstOrDefault(t=>t.Shared ? platformActive :
+                    t.Special ? running.Contains(t) : current.CountAt(t.Path)>0);
                 update((refusedItem!=null ? "未确认托盘菜单退出，请手动退出 " + refusedItem.Name + "。" :
+                    running.Count>0 && !current.GameActive ? "正在等待 "+running[0].Name+" 启动器退出，请留意确认框。" :
                     platformActive && !current.GameActive ? "正在等待 WeGame 退出，请留意确认框。" :
                     (refused == 0 ? "" : "有窗口未接受请求。") + Remaining(current,target)) +
                     "  " + ((left + 999) / 1000) + " 秒");
