@@ -15,6 +15,7 @@ namespace LocalAceSwitch
         internal int RuleRevision;
         internal bool Warning, Busy, Unknown, CanPause, GameActive;
         internal bool GameUncertain, ServiceAccessDenied;
+        internal bool OnlyDisabledServiceAccessDenied;
         internal int GameProcesses, TrayClientProcesses, OtherActive;
         // Local-only detail for consent and rechecks. Never include file paths in the copied report.
         private Dictionary<string,int> activePaths;
@@ -191,6 +192,7 @@ namespace LocalAceSwitch
             private int tray, ace, game, clientParts;
             internal bool RegistrationUnknown, ProcessUnknown, GameUnknown, DriverListIncomplete;
             internal bool ServiceAccessDenied;
+            private int deniedDisabledServices;
 
             private readonly int revision;
             internal Inventory() : this(DiscoveryRules.Active) { }
@@ -240,6 +242,19 @@ namespace LocalAceSwitch
             }
 
             internal void Residue(string name) { residue.Add(name); }
+            internal void UnreadableStatus(string name,bool driver,object type,object start,Exception error)
+            {
+                if(AccessDenied(error))
+                {
+                    ServiceAccessDenied=true;
+                    // Only SCM status reads for disabled Win32 services qualify.
+                    // A failed registry read, a driver or an ambiguous type never does.
+                    int kind=type is int ? (int)type & ~0x100 : 0;
+                    if(!driver && (kind==0x10 || kind==0x20) && Object.Equals(start,4))
+                        deniedDisabledServices++;
+                }
+                Service(name,driver,null);
+            }
             internal void Service(string name, bool driver, ServiceControllerStatus? status)
             {
                 if (Same.Equals(name,"ACE-BOOT") && !driver) RegistrationUnknown = true;
@@ -324,8 +339,9 @@ namespace LocalAceSwitch
                 var leftovers = new HashSet<string>(residue,Same);
                 leftovers.ExceptWith(uncertainOrActive);
                 leftovers.ExceptWith(stopped);
-                bool uncertain = leftovers.Count != residue.Count || RegistrationUnknown || ProcessUnknown || GameUnknown || DriverListIncomplete ||
-                    boot.Unknown + drivers.Unknown + services.Unknown > 0;
+                bool otherUnknown = leftovers.Count != residue.Count || RegistrationUnknown || ProcessUnknown ||
+                    GameUnknown || DriverListIncomplete || boot.Unknown + drivers.Unknown > 0;
+                bool uncertain = otherUnknown || services.Unknown > 0;
                 bool other = drivers.Active + services.Active + ace + game > 0;
                 bool busy = other || boot.Active + tray > 0;
                 var lines = new List<string> {
@@ -354,6 +370,8 @@ namespace LocalAceSwitch
                     Summary = summary, Detail = String.Join("\r\n",lines), Discovery = DiscoveryText(), RuleRevision = revision,
                     Busy = busy, Unknown = uncertain, Warning = busy || uncertain, GameActive = game > 0,
                     GameUncertain = GameUnknown || ProcessUnknown, ServiceAccessDenied = ServiceAccessDenied,
+                    OnlyDisabledServiceAccessDenied = !busy && !otherUnknown && deniedDisabledServices>0 &&
+                        services.Unknown==deniedDisabledServices,
                     GameProcesses = game, TrayClientProcesses = clientParts,
                     activePaths = new Dictionary<string,int>(running,Same),
                     OtherActive = drivers.Active + services.Active + ace + boot.Transition,
@@ -409,12 +427,11 @@ namespace LocalAceSwitch
                                 try { status = service.Status; }
                                 catch (Exception e)
                                 {
-                                    if (AccessDenied(e)) inventory.ServiceAccessDenied = true;
                                     var start = key.GetValue("Start");
                                     if (type is int && start is int &&
                                         DriverResidue.Check(name,(int)type,(int)start,image,e,DriverResidue.MissingInPlace,()=>loaded.Value))
                                         inventory.Residue(name);
-                                    else inventory.Service(name,driver,null);
+                                    else inventory.UnreadableStatus(name,driver,type,start,e);
                                     continue;
                                 }
                                 inventory.Service(name,driver,status);

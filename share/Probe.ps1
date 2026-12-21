@@ -40,7 +40,7 @@ function Set-ProbeLocation([string]$Name, [string]$Value) {
 function Assert-ProbeIdentity {
     if ((Get-ProbeProperty 'ProductCode') -cne $expectedCode -or
         (Get-ProbeProperty 'UpgradeCode') -cne '{D233BB31-FF60-4704-84DD-BE4F4FC63878}' -or
-        (Get-ProbeProperty 'ProductVersion') -cne '4.24.0') { throw 'Unexpected package identity.' }
+        (Get-ProbeProperty 'ProductVersion') -cne '4.25.0') { throw 'Unexpected package identity.' }
 }
 
 function Test-ProbeCondition([string]$Expression, [int]$Expected) {
@@ -77,8 +77,8 @@ try {
     $windows = @($conditions | Where-Object { $_ -cmatch '\bOSMAJOR\b' })
     $framework = @($conditions | Where-Object { $_ -cmatch '\bNETRELEASE\b' })
     $downgrade = 'Installed OR NOT ACE_SAME_OR_NEWER'
-    $expectedCode = '{20774F19-473D-4E1A-A301-1DF842D86481}'
-    if ($TestOnly) { $expectedCode = '{278005C2-5E4B-417E-88C6-DF87DA526D18}' }
+    $expectedCode = '{28506035-0447-45FA-B8D4-E5815608314B}'
+    if ($TestOnly) { $expectedCode = '{41C15E38-2A07-4D7D-8116-5B313B4DF9A2}' }
     if ($conditions.Count -ne (3 + [int]$TestOnly.IsPresent) -or $windows.Count -ne 1 -or $framework.Count -ne 1 -or
         $conditions -cnotcontains $downgrade -or ($conditions -ccontains '1 = 0') -ne $TestOnly.IsPresent) {
         throw 'Unexpected Windows, .NET Framework, downgrade or test-package condition.'
@@ -128,6 +128,7 @@ try {
         '4.21.0' = '{C0DEED60-6794-4432-8BDC-474362C22721}'
         '4.22.0' = '{6E9B5A1F-12F8-4FAE-AA79-DE8E5172945B}'
         '4.23.0' = '{C732C763-B6D5-418F-A523-BDE73F9EE140}'
+        '4.24.0' = '{20774F19-473D-4E1A-A301-1DF842D86481}'
     }
     foreach ($version in $previous.Keys) {
         $prev = $previous[$version]

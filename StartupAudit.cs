@@ -143,26 +143,54 @@ namespace LocalAceSwitch
                 return true;
             }
         }
-        private static string Probe(bool ace)
+        internal sealed class LoginCheck
+        {
+            internal readonly string History, Message;
+            internal readonly bool Complete;
+            private LoginCheck()
+            {
+                History="日常模式，权限不足，部分已禁用服务的运行状态未核实。其余检查正常。";
+            }
+            internal static readonly LoginCheck Limited = new LoginCheck();
+            internal LoginCheck(bool ace,string problem)
+            {
+                string mode=ace ? "ACE 模式" : "日常模式";
+                Complete=problem==null;
+                History=mode+(Complete ? "核对通过" : "需检查。"+problem);
+                Message=Complete ? null : mode+"需要检查。\n\n"+problem+"\n可打开「ACE 模式切换」查看故障诊断。";
+            }
+        }
+        internal static LoginCheck DailyCheck(ComponentReport report,int start,bool settingsMatch,string driver,bool tray)
+        {
+            if(report.Busy || (report.Unknown && !report.OnlyDisabledServiceAccessDenied))
+                return new LoginCheck(false,report.Summary+"，请在故障诊断中复核。");
+            if(start==3) return new LoginCheck(false,"旧版日常设置仍为按需启动，请打开程序核对。");
+            if(!settingsMatch) return new LoginCheck(false,"有组件的启动设置已变化，请打开程序核对。");
+            string problem=Diagnose(false,start,driver,tray);
+            return problem==null && report.OnlyDisabledServiceAccessDenied ?
+                LoginCheck.Limited : new LoginCheck(false,problem);
+        }
+        private static LoginCheck Probe(bool ace)
         {
             try
             {
                 int start;
                 using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\ACE-BOOT"))
                     start = key == null ? -1 : (int)key.GetValue("Start",-1);
-                if (!ace)
-                {
-                    var report = ComponentReport.Inspect();
-                    if (report.Busy || report.Unknown) return report.Summary + "，请在故障诊断中复核。";
-                    if (start == 3) return "旧版日常设置仍为按需启动，请打开程序核对。";
-                    if (!PausedSettingsMatch()) return "有组件的启动设置已变化，请打开程序核对。";
-                }
-                else if (InstallLocation.PausePending) return "仍有暂存的组件设置，请重新核对 ACE 模式。";
+                if (ace && InstallLocation.PausePending)
+                    return new LoginCheck(true,"仍有暂存的组件设置，请重新核对 ACE 模式。");
+                var report = ace ? null : ComponentReport.Inspect();
                 using (var driver = new ServiceController("ACE-BOOT"))
-                    return Diagnose(ace,start,driver.Status == ServiceControllerStatus.Running ? "运行中" :
-                        driver.Status == ServiceControllerStatus.Stopped ? "已停止" : "未知", ClientInfo.InSession("ACE-Tray"));
+                {
+                    var status=driver.Status;
+                    string state=status==ServiceControllerStatus.Running ? "运行中" :
+                        status==ServiceControllerStatus.Stopped ? "已停止" : "未知";
+                    bool tray=ClientInfo.InSession("ACE-Tray");
+                    return ace ? new LoginCheck(true,Diagnose(true,start,state,tray)) :
+                        DailyCheck(report,start,PausedSettingsMatch(),state,tray);
+                }
             }
-            catch (Exception) { return "无法读取本次登录的 ACE 状态。"; }
+            catch (Exception) { return new LoginCheck(ace,"无法读取本次登录的 ACE 状态。"); }
         }
         internal static string VerifyAtLogin(string[] args)
         {
@@ -174,12 +202,12 @@ namespace LocalAceSwitch
                 catch (AbandonedMutexException) { }
                 try
                 {
-                    string problem = null;
+                    LoginCheck check = null;
                     for (int i=0; i<13; i++)
                     {
                         if (!Same(Current(),item.Command)) return null;
-                        problem = Probe(item.Ace);
-                        if (problem == null) break;
+                        check = Probe(item.Ace);
+                        if (check.Complete) break;
                         if (i < 12) Thread.Sleep(2000);
                     }
                     using (var key = Registry.CurrentUser.OpenSubKey(Run,true))
@@ -187,9 +215,8 @@ namespace LocalAceSwitch
                         if (key == null || !Same(key.GetValue(Name) as string,item.Command)) return null;
                         key.DeleteValue(Name,false);
                     }
-                    string mode = item.Ace ? "ACE 模式" : "日常模式";
-                    Activity.Log("登录检查", mode + (problem == null ? "核对通过" : "需检查。" + problem));
-                    return problem == null ? null : mode + "需要检查。\n\n" + problem + "\n可打开「ACE 模式切换」查看故障诊断。";
+                    Activity.Log("登录检查",check.History);
+                    return check.Message;
                 }
                 finally { gate.ReleaseMutex(); }
             }

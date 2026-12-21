@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日常使用和游戏前切换启动设置。点选模式可以先看变更清单，确认后才会应用。
 
-**[下载 4.24 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.24.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
+**[下载 4.25 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.25.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
 
 ## 开始使用
 
@@ -16,6 +16,12 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 | ACE 模式 | 玩游戏前恢复对应的启动配置 | 按已选项目运行 |
 
 工具需要管理员权限。请勿在游戏运行期间切换模式，也不要把配置已保存当作运行状态已改变。进入游戏前请按提示重启并复核状态。第三方游戏或 ACE 更新可能改变组件和启动配置。
+
+### 登录检查与后台运行
+
+切换模式后，登录助手会在下次符合条件的登录时核对一次。若结果未确定，最多检查 13 次，每次间隔 2 秒。4.25 起，日常模式下只有已禁用服务的运行状态因权限不足而无法读取、其余检查正常时，助手会把原因记入「操作历史」并退出。「故障诊断」仍显示未核实状态。检测到活动、配置变化或其他异常时，仍会弹窗提醒。
+
+开启游戏自启后，Windows 登录时也会调用助手。日常模式下它保留选择并退出。助手不会常驻监控游戏。
 
 ### 按需使用 4:3 拉伸
 
@@ -97,13 +103,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ## 下载校验
 
-4.24 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
+4.25 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.24.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.25.0-x64.exe
 ```
 
-该版本 EXE 的 SHA-256 为 `D66959342DD6A4B1E6A512128C8043D9F0C2FE0E4D6B12FE19C251D5D2AFCB06`。自行编译会生成新的包标识，文件哈希会不同。
+该版本 EXE 的 SHA-256 为 `AE1ECA615BDD7334973FC1CD446774B019F38DAFEBA82649B4A754114A2963F4`。自行编译会生成新的包标识，文件哈希会不同。
 
 ## 构建和测试
 

@@ -319,8 +319,58 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS signed discovery hints, per-scan snapshot, path safety, redirect and activity isolation");
         }
 
+        private static void LoginPermissions()
+        {
+            var inventory=new Inventory();
+            inventory.Service("ACE-BOOT",true,ServiceControllerStatus.Stopped);
+            inventory.UnreadableStatus("AntiCheatExpert Protection",false,272,4,
+                new InvalidOperationException("service",new Win32Exception(5)));
+            var report=inventory.Report();
+            var check=StartupAudit.DailyCheck(report,4,true,"已停止",false);
+            Check(check.Message==null && check.History.Contains("权限不足") &&
+                !check.History.Contains("核对通过"),"A denied status should be logged, not shown or called a pass");
+            Check(report.Unknown && report.ServiceAccessDenied && report.Warning && !report.CanPause &&
+                !report.ConfirmedStopped("AntiCheatExpert Protection"),"Interactive diagnostics lost an unknown service");
+            Check(!check.Complete && StartupAudit.DailyCheck(report,4,false,"已停止",false).Message!=null &&
+                StartupAudit.DailyCheck(report,3,true,"已停止",false).Message!=null &&
+                StartupAudit.DailyCheck(report,1,true,"已停止",false).Message!=null &&
+                StartupAudit.DailyCheck(report,4,true,"运行中",false).Message!=null &&
+                StartupAudit.DailyCheck(report,4,true,"未知",false).Message!=null &&
+                StartupAudit.DailyCheck(report,4,true,"已停止",true).Message!=null,
+                "A denied status hid an independent startup problem");
+            inventory.UnreadableStatus("AntiCheatExpert Service",false,16,4,new UnauthorizedAccessException());
+            Check(StartupAudit.DailyCheck(inventory.Report(),4,true,"已停止",false).Message==null,
+                "Two disabled services should follow the same rule");
+            foreach(var add in new Action<Inventory>[] {
+                i=>i.Service("ACE-BOOT",true,null), i=>i.Service("ACE-GAME",true,ServiceControllerStatus.StartPending),
+                i=>i.Service("Other",false,null), i=>i.Service("Other",false,ServiceControllerStatus.Running),
+                i=>i.UnreadableStatus("Other",false,16,4,new Win32Exception(1060)),
+                i=>i.UnreadableStatus("Other",false,16,3,new Win32Exception(5)),
+                i=>i.UnreadableStatus("Other",false,null,4,new Win32Exception(5)),
+                i=>i.UnreadableStatus("Other",false,16,null,new Win32Exception(5)),
+                i=>i.UnreadableStatus("ACE-GAME",true,1,4,new Win32Exception(5)),
+                i=>i.RegistrationUnknown=true, i=>i.ProcessUnknown=true, i=>i.GameUnknown=true,
+                i=>i.DriverListIncomplete=true, i=>i.Process("ACE-Tray.exe",null),
+                i=>i.Residue("AntiCheatExpert Protection")
+            })
+            foreach(bool first in new[]{false,true})
+            {
+                var mixed=new Inventory();
+                if(first) add(mixed);
+                mixed.UnreadableStatus("AntiCheatExpert Protection",false,272,4,new Win32Exception(5));
+                if(!first) add(mixed);
+                var issue=StartupAudit.DailyCheck(mixed.Report(),4,true,"已停止",false);
+                Check(issue.Message!=null && !issue.Complete && issue.History.Contains("需检查"),
+                    "Mixed warning silenced: "+mixed.Report().Detail);
+            }
+            var clean=StartupAudit.DailyCheck(new Inventory().Report(),4,true,"已停止",false);
+            Check(clean.Complete && clean.Message==null && clean.History.Contains("核对通过"),"Passing audit changed");
+            Console.WriteLine("PASS login-only permission notice, diagnostics unchanged, 30 mixed cases and startup checks");
+        }
+
         private static int Main()
         {
+            LoginPermissions();
             Coverage();
             ResidueEvidence();
             ResidueCoverage();
