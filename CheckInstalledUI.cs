@@ -596,6 +596,7 @@ internal static class CheckInstalledUI
                     var launch=(Button)view.FindName("StretchStart");
                     Require(launch!=null && launch.IsVisible==installed,"Unexpected launcher on a PC without VALORANT");
                     Require(((Button)view.FindName("StretchManual")).IsVisible,"Missing manual stretch control");
+                    Require(ShowsText(view,"1568") && ShowsText(view,"覆盖"),"Missing resolution or override notice");
                 });
             }
             Console.WriteLine("PASS stretch view with and without the optional launcher, no device writes");

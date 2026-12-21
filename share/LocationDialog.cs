@@ -68,7 +68,7 @@ namespace LocalAceSetup
             Panel header = Area(layout, "Header", 0, 0, width, headerHeight, Color.White);
             header.Paint += PaintHeader;
             int offset = U(compact ? 9 : 0);
-            LabelAt(header, "ACE 模式切换  4.19", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
+            LabelAt(header, "ACE 模式切换  4.20", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
             LabelAt(header, "浏览后请核对自动补全的路径，也可直接编辑。", U(79), U(46) - offset, width - U(92), U(24), Font, Muted);
             if (width >= U(530))
             {

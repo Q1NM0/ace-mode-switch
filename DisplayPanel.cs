@@ -28,7 +28,7 @@ namespace LocalAceSwitch
             rows.Children.Add(Line(device,Ink,true));
             var countdown=Line("15 秒内未确认将自动恢复。",Alert);
             rows.Children.Add(countdown);
-            var dialog=Sheet("画面仍然可见吗？","监视器已临时禁用。画面异常时请等待自动恢复。",rows,"保留并继续");
+            var dialog=Sheet("画面仍然可见吗？","已调整分辨率并临时禁用监视器。画面异常时请等待自动恢复。",rows,"保留并继续");
             dialog.Owner=owner;
             dialog.Topmost=true;
             var elapsed=Stopwatch.StartNew();
@@ -52,7 +52,7 @@ namespace LocalAceSwitch
         private Window StretchWindow(string path)
         {
             var rows=new StackPanel();
-            var dialog=Sheet("4:3 拉伸","只临时禁用选中的监视器设备。分辨率、显卡缩放和游戏内填充请自行设置。",rows,null);
+            var dialog=Sheet("4:3 拉伸","按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null);
             dialog.ShowInTaskbar=true;
             dialog.ResizeMode=ResizeMode.CanMinimize;
             var session=new DisplayLaunch(MonitorDevice.Set);
@@ -72,12 +72,27 @@ namespace LocalAceSwitch
             names.Children.Add(single);
             header.Children.Add(names);
             rows.Children.Add(header);
+            ScreenMode mode=null;
+            NvidiaScale scale=null;
+            var summary=Line("",Accent,true);
+            var scaling=Line("",Ink);
+            var approval=new CheckBox { Content="已手动设置全屏缩放",Foreground=Ink,Margin=new Thickness(0,7,0,0) };
+            var details=new StackPanel { Margin=new Thickness(12,8,12,9) };
+            details.Children.Add(summary);
+            details.Children.Add(scaling);
+            details.Children.Add(approval);
+            var card=new Border { Child=details,Margin=new Thickness(0,9,0,0),CornerRadius=new CornerRadius(8),
+                BorderThickness=new Thickness(1),BorderBrush=Divider };
+            rows.Children.Add(card);
+            var reminder=Line("NVIDIA 用户首次使用时，请核对「覆盖由游戏和程序设置的缩放模式」已勾选。",Muted);
+            reminder.Margin=new Thickness(0,9,0,10);
+            rows.Children.Add(reminder);
             var info=Line("",Muted);
             info.Margin=new Thickness(0,9,0,13);
             rows.Children.Add(info);
             var buttons=new WrapPanel();
             var launch=Command("拉伸并打开无畏契约",delegate {},true);
-            var manual=Command(path==null?"临时禁用监视器":"仅开启拉伸",delegate {},path==null);
+            var manual=Command(path==null?"一键开启拉伸":"仅开启拉伸",delegate {},path==null);
             var restoreButton=Command("恢复监视器",delegate {},true);
             launch.Margin=new Thickness(0,0,9,0);
             foreach(var b in new[]{launch,manual,restoreButton}) buttons.Children.Add(b);
@@ -99,7 +114,19 @@ namespace LocalAceSwitch
                 single.Text=only ? device.Name : "";
                 bool active=session.Active;
                 bool disabled=active || (device!=null && device.Problem==22);
-                bool canBegin=!working && !active && device!=null && device.Problem==0;
+                bool automatic=scale!=null && scale.Supported;
+                bool canBegin=!working && !active && device!=null && device.Problem==0 && mode!=null &&
+                    (automatic || approval.IsChecked==true);
+                approval.Visibility=automatic || disabled ? Visibility.Collapsed : Visibility.Visible;
+                approval.IsEnabled=!working;
+                card.Visibility=mode!=null && !disabled ? Visibility.Visible : Visibility.Collapsed;
+                reminder.Visibility=disabled ? Visibility.Collapsed : Visibility.Visible;
+                if(mode!=null)
+                {
+                    summary.Text=mode.Description+(mode.IsTrial ? "  ·  临时新增" : "");
+                    scaling.Text=automatic ? "全屏幕  ·  显示器缩放"+(scale.Original==1?"  ·  已匹配":"  ·  自动切换") :
+                        "无法自动核对缩放，请先在显卡设置中选择全屏幕和显示器缩放。";
+                }
                 picker.IsEnabled=refreshList.IsEnabled=!active && !working;
                 launch.Visibility=path!=null && !disabled ? Visibility.Visible : Visibility.Collapsed;
                 launch.IsEnabled=canBegin && ready;
@@ -107,17 +134,25 @@ namespace LocalAceSwitch
                 manual.IsEnabled=canBegin;
                 restoreButton.Visibility=disabled ? Visibility.Visible : Visibility.Collapsed;
                 restoreButton.IsEnabled=!working;
+                restoreButton.Content=active ? "恢复原显示设置" : "恢复监视器";
                 note.Text=active ? (session.Watching ?
-                    "退出对局并关闭游戏后自动恢复。10 分钟内未检测到游戏也会恢复。":"使用完毕后点「恢复监视器」。")+
+                    "退出游戏后自动恢复。10 分钟内未检测到游戏也会恢复。":"使用完毕后点「恢复原显示设置」。")+
                     "可最小化此窗口，关闭窗口也会恢复。" :
                     disabled ? "该设备已禁用。仅在你点击恢复时重新启用。":
                     "屏幕可能闪烁。15 秒内未确认画面将自动恢复。"+
                     (path!=null && !ready ? "\n启动国服前，请先切到 ACE 模式并按提示重启。":"");
             };
-            Action<string,bool> report=(message,error)=>{ info.Text=message; info.Foreground=error ? Alert : Muted; };
+            Action<string,bool> report=(message,error)=>{
+                info.Text=message;
+                info.Foreground=error ? Alert : Muted;
+                info.Visibility=String.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
+            };
             Action reload=delegate {
                 var previous=selectedDevice();
                 selecting=true;
+                mode=null;
+                scale=null;
+                approval.IsChecked=false;
                 picker.Items.Clear();
                 try
                 {
@@ -139,10 +174,25 @@ namespace LocalAceSwitch
             };
             Action describe=delegate {
                 var d=selectedDevice();
-                if(d!=null) report(d.Problem==0 ? "监视器已启用" : d.Problem==22 ? "监视器已禁用" :
-                    "设备异常，请在设备管理器中核对。",d.Problem!=0 && d.Problem!=22);
+                mode=null;
+                scale=null;
+                approval.IsChecked=false;
+                if(d!=null && d.Problem==0)
+                {
+                    try
+                    {
+                        mode=ScreenMode.Probe(d.Id);
+                        scale=NvidiaScale.ForDisplay(mode.DeviceName);
+                        report("",false);
+                    }
+                    catch(Exception e) { mode=null; report(e.Message,true); }
+                }
+                else if(d!=null) report(d.Problem==22 ? "监视器已禁用" :
+                    "设备异常，请在设备管理器中核对。",d.Problem!=22);
                 render();
             };
+            approval.Checked+=delegate { render(); };
+            approval.Unchecked+=delegate { render(); };
             picker.SelectionChanged+=delegate { if(!selecting) describe(); };
             refreshList.Click+=delegate { reload(); describe(); };
 
@@ -157,11 +207,12 @@ namespace LocalAceSwitch
                 {
                     if(restore)
                     {
-                        report("正在恢复监视器…",false);
+                        report("正在恢复显示设置…",false);
                         if(session.Active) await Task.Run(()=>session.Restore());
                         else await Task.Run(()=>MonitorDevice.Set(device.Id,true));
                         reload();
-                        report("监视器已恢复。",false);
+                        describe();
+                        if(mode!=null) report("已恢复原显示设置。",false);
                         return;
                     }
                     if(game)
@@ -169,16 +220,32 @@ namespace LocalAceSwitch
                         if(!ready || ValorantRunning()) throw new InvalidOperationException("请先关闭游戏，确认 ACE 模式已就绪。");
                         await Task.Run(()=>DesktopGame.Check(path));
                     }
-                    report("正在临时禁用监视器…",false);
-                    await Task.Run(()=>session.Begin(device.Id));
-                    bool keep=KeepDisplay(dialog,device.Name);
+                    var display=mode;
+                    var scalingPlan=scale;
+                    if(display==null || scalingPlan==null || (!scalingPlan.Supported && approval.IsChecked!=true))
+                        throw new InvalidOperationException("请核对分辨率及缩放设置。");
+                    report("正在应用 "+display.Description+"…",false);
+                    await Task.Run(()=>session.Begin(device.Id,delegate {
+                        display.Apply();
+                        display.VerifyApplied();
+                        scalingPlan.Apply();
+                        display.VerifyApplied();
+                    },delegate {
+                        display.Restore();
+                        if(scalingPlan.NeedsRestore)
+                        {
+                            display.VerifyTarget();
+                            scalingPlan.Restore();
+                        }
+                    }));
+                    bool keep=KeepDisplay(dialog,display.Description);
                     Action open=game ? new Action(()=>DesktopGame.Open(path)) : null;
                     if(session.Accept(keep,open))
                     {
-                        report(game ? "监视器已临时禁用，正在等待游戏启动。":"监视器已临时禁用。",false);
+                        report(display.Description+(game ? "  ·  等待游戏启动":"  ·  拉伸已开启"),false);
                         if(game) timer.Start();
                     }
-                    else { reload(); report("已取消，监视器已恢复。",false); }
+                    else { reload(); describe(); if(mode!=null) report("已取消，原显示设置已恢复。",false); }
                 }
                 catch(Exception e)
                 {
@@ -187,7 +254,7 @@ namespace LocalAceSwitch
                         try { session.Restore(); }
                         catch(Exception retry) { report(retry.Message+" 请重试恢复。",true); return; }
                     }
-                    if(!session.Active) reload();
+                    if(!session.Active) { reload(); describe(); }
                     report(e.Message,true);
                 }
                 finally { working=false; render(); }
@@ -212,7 +279,7 @@ namespace LocalAceSwitch
                 try { session.Restore(); }
                 catch(Exception e)
                 {
-                    args.Cancel=MessageBox.Show(dialog,e.Message+"\n请在设备管理器的「监视器」中启用该设备。仍要关闭窗口吗？",
+                    args.Cancel=MessageBox.Show(dialog,e.Message+"\n请核对设备管理器中的监视器、显示分辨率和缩放设置。仍要关闭窗口吗？",
                         "无法确认恢复",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes;
                     render();
                 }

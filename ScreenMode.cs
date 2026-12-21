@@ -1,0 +1,370 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+namespace LocalAceSwitch
+{
+    // A one-session change on the desktop source of exactly one PnP monitor.
+    // Probe never calls ChangeDisplaySettingsEx, even with CDS_TEST.
+    internal sealed class ScreenMode
+    {
+        private static readonly StringComparer Same=StringComparer.OrdinalIgnoreCase;
+        private static readonly object Gate=new object();
+        private const uint Width=1568,Height=1080;
+        private const int Attempts=16;
+        internal readonly string DeviceName,Description;
+        private readonly string monitor,link;
+        private readonly Backend backend;
+        private readonly Mode original,target;
+        private readonly Trial trial;
+        internal bool IsTrial { get { return trial!=null; } }
+        private bool pending;
+
+        // DEVMODEW. Preserve the driver's returned data. Only the five display
+        // fields below are submitted; never move a desktop or change scaling.
+        [StructLayout(LayoutKind.Explicit,Size=220)]
+        internal struct Mode
+        {
+            [FieldOffset(68)] internal ushort Size;
+            [FieldOffset(72)] internal uint Fields;
+            [FieldOffset(84)] internal uint Orientation;
+            [FieldOffset(168)] internal uint Bits;
+            [FieldOffset(172)] internal uint X;
+            [FieldOffset(176)] internal uint Y;
+            [FieldOffset(180)] internal uint Flags;
+            [FieldOffset(184)] internal uint Hz;
+
+            internal bool Matches(Mode other)
+            {
+                return X==other.X && Y==other.Y && Bits==other.Bits && Hz==other.Hz &&
+                    Flags==other.Flags && Orientation==other.Orientation;
+            }
+            public override string ToString() { return X+" × "+Y+" · "+Hz+" Hz"; }
+        }
+        internal sealed class Route
+        {
+            internal string Name,Path;
+            internal int Left,Top;
+        }
+        internal sealed class Trial
+        {
+            internal Action Apply,Restore;
+        }
+        internal abstract class Backend
+        {
+            internal abstract string[] Links(string id);
+            internal abstract Route[] Active();
+            internal abstract Mode Current(string name);
+            internal abstract Mode[] Supported(string name);
+            internal abstract Trial ProbeTrial(string name,int hz);
+            internal abstract int Change(string name,Mode value,bool test);
+            internal abstract void Wait();
+        }
+        private static Route Find(Backend api,string id)
+        {
+            if(id==null || id.Length>=200 || id.Contains("..") || id.Contains(@"\.") ||
+                !Regex.IsMatch(id,@"\ADISPLAY\\[A-Z0-9_&.-]+\\[A-Z0-9_&.-]+\z",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+                throw new InvalidOperationException("请选择已连接的监视器。");
+            var links=api.Links(id);
+            if(links.Length!=1 || String.IsNullOrWhiteSpace(links[0]))
+                throw new InvalidOperationException("无法唯一识别所选监视器，请启用并连接后刷新。");
+            var active=api.Active();
+            var selected=active.Where(x=>Same.Equals(x.Path,links[0])).ToArray();
+            if(selected.Length!=1 || !Regex.IsMatch(selected[0].Name??"",@"\A\\\\\.\\DISPLAY[0-9]+\z",
+                    RegexOptions.IgnoreCase|RegexOptions.CultureInvariant))
+                throw new InvalidOperationException("无法唯一匹配所选监视器的活动屏幕，请检查显示设置。");
+            var route=selected[0];
+            // Clones may be exposed as two sources on different adapters.
+            // Independent desktop surfaces cannot occupy the same origin.
+            if(active.Count(x=>Same.Equals(x.Name,route.Name) || (x.Left==route.Left && x.Top==route.Top))!=1)
+                throw new InvalidOperationException("所选监视器正在复制画面，请先在 Windows 中切换为扩展显示。");
+            return route;
+        }
+        private bool CanTry(Mode[] modes)
+        {
+            return original.Orientation==0 && modes.Any(x=>x.X>=Width && x.Y>=Height && x.Hz==original.Hz &&
+                x.Bits==original.Bits && x.Flags==original.Flags && x.Orientation==original.Orientation);
+        }
+        private ScreenMode(Backend api,string id)
+        {
+            var route=Find(api,id);
+            backend=api;
+            monitor=id;
+            link=route.Path;
+            DeviceName=route.Name;
+            original=api.Current(DeviceName);
+            if(original.Hz<2 || original.Hz>Int32.MaxValue || original.Bits!=32 || original.X==0 || original.Y==0 ||
+                (original.Flags&2)!=0 || (original.Orientation&1)!=0)
+                throw new InvalidOperationException("请使用横向、逐行显示并确认当前刷新率。");
+            var modes=api.Supported(DeviceName);
+            if(!modes.Any(x=>x.Matches(original)))
+                throw new InvalidOperationException("无法确认原分辨率 "+original+" 仍受支持，未进行切换。");
+            var sized=modes.Where(x=>x.X==Width && x.Y==Height).ToArray();
+            target=sized.Where(x=>x.Bits==original.Bits &&
+                x.Orientation==original.Orientation && x.Flags==original.Flags && x.Hz>=2 && x.Hz<=original.Hz)
+                .OrderByDescending(x=>x.Hz).FirstOrDefault();
+            if(sized.Length==0)
+            {
+                if(!CanTry(modes)) throw new InvalidOperationException("原屏幕尺寸或方向不适合临时试用 1568 × 1080。");
+                CheckRoute();
+                trial=api.ProbeTrial(DeviceName,(int)original.Hz);
+                if(trial==null || trial.Apply==null || trial.Restore==null)
+                    throw new InvalidOperationException("该屏幕不支持临时试用 1568 × 1080。");
+                target=original;
+                target.X=Width;
+                target.Y=Height;
+            }
+            else if(target.Hz==0)
+                throw new InvalidOperationException("所选屏幕未提供 1568 × 1080 且不高于 "+original.Hz+" Hz 的可用模式。");
+            if(!Read().Matches(original)) throw new InvalidOperationException("当前显示模式已变化，请刷新后再试。");
+            Description=target.ToString();
+        }
+        internal static ScreenMode Probe(string monitorId) { return ProbeOn(new Windows(),monitorId); }
+        internal static ScreenMode ProbeOn(Backend api,string monitorId)
+        {
+            lock(Gate) return new ScreenMode(api,monitorId);
+        }
+        private void CheckRoute()
+        {
+            var route=Find(backend,monitor);
+            if(!Same.Equals(route.Name,DeviceName) || !Same.Equals(route.Path,link))
+                throw new InvalidOperationException("监视器对应的屏幕已变化，请重新检查显示设置。");
+        }
+        private Mode Read()
+        {
+            CheckRoute();
+            return backend.Current(DeviceName);
+        }
+        internal void VerifyTarget()
+        {
+            lock(Gate) CheckRoute();
+        }
+        internal void VerifyApplied()
+        {
+            lock(Gate)
+                if(!Read().Matches(target))
+                    throw new InvalidOperationException("屏幕未保持 "+Description+"，已停止后续操作。");
+        }
+        private void Test(Mode desired,Mode before)
+        {
+            CheckRoute();
+            if(!backend.Supported(DeviceName).Any(x=>x.Matches(desired)) ||
+                backend.Change(DeviceName,desired,true)!=0)
+                throw new InvalidOperationException("Windows 未通过 "+desired+" 的显示模式检查。");
+            if(!Read().Matches(before))
+                throw new InvalidOperationException("当前显示模式发生变化，请刷新后重试。");
+        }
+        private void Change(Mode desired)
+        {
+            int result=backend.Change(DeviceName,desired,false);
+            if(result!=0) throw new InvalidOperationException("Windows 未能切换到 "+desired+"（代码 "+result+"）。");
+            if(!WaitFor(desired).Matches(desired))
+                throw new InvalidOperationException("未能确认显示模式已切换到 "+desired+"。");
+        }
+        private Mode WaitFor(Mode desired)
+        {
+            var current=Read();
+            for(int i=1;i<Attempts && !current.Matches(desired);i++)
+            {
+                backend.Wait();
+                current=Read();
+            }
+            return current;
+        }
+        internal void Apply()
+        {
+            lock(Gate)
+            {
+                if(pending) throw new InvalidOperationException("请先恢复原分辨率。");
+                if(!Read().Matches(original)) throw new InvalidOperationException("当前显示模式已变化，请刷新后再试。");
+                if(original.Matches(target)) return;
+                Test(original,original);
+                if(IsTrial)
+                {
+                    var modes=backend.Supported(DeviceName);
+                    if(!CanTry(modes) || modes.Any(x=>x.X==Width && x.Y==Height) || !Read().Matches(original))
+                        throw new InvalidOperationException("显示模式已变化，请刷新后重试。");
+                }
+                else Test(target,original);
+                pending=true;
+                try
+                {
+                    if(IsTrial)
+                    {
+                        trial.Apply();
+                        if(!WaitFor(target).Matches(target))
+                            throw new InvalidOperationException("驱动未能切换到 "+Description+"。");
+                    }
+                    else Change(target);
+                }
+                catch(Exception e)
+                {
+                    try { Restore(); }
+                    catch(Exception recovery) { throw new InvalidOperationException(e.Message+" "+recovery.Message,e); }
+                    throw;
+                }
+            }
+        }
+        internal void Restore()
+        {
+            lock(Gate)
+            {
+                if(!pending) return;
+                try
+                {
+                    // After the PnP device is enabled the active CCD path can lag.
+                    Mode now;
+                    for(int i=0;;i++)
+                    {
+                        try { now=Read(); break; }
+                        catch(InvalidOperationException) { if(i>=Attempts-1) throw; backend.Wait(); }
+                    }
+                    if(IsTrial)
+                    {
+                        // End the driver's temporary trial even if the OS has
+                        // already returned to the previous desktop dimensions.
+                        trial.Restore();
+                        now=WaitFor(original);
+                    }
+                    // A successful driver revert can leave Windows in a
+                    // different mode. Only request the exact saved mode.
+                    if(!now.Matches(original))
+                    {
+                        Test(original,now);
+                        Change(original);
+                    }
+                    pending=false;
+                }
+                catch(Exception e)
+                {
+                    throw new InvalidOperationException("未确认恢复 "+original+"，请重试或在 Windows 显示设置中恢复。"+e.Message,e);
+                }
+            }
+        }
+
+        private sealed class Windows : Backend
+        {
+            // Resolve the opaque interface path for the exact instance. Neither
+            // display number, friendly name nor EDID model identifies a monitor.
+            private static readonly Guid MonitorInterface=new Guid("e6f07b5f-ee97-4a90-b076-33f57bf4eaa7");
+            [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+            private static extern uint CM_Get_Device_Interface_ListW(ref Guid cls,string id,[Out] char[] data,uint size,uint flags);
+            internal override string[] Links(string id)
+            {
+                var cls=MonitorInterface;
+                var data=new char[4096];
+                if(CM_Get_Device_Interface_ListW(ref cls,id,data,(uint)data.Length,0)!=0)
+                    throw new InvalidOperationException("无法读取监视器的设备接口。");
+                return new string(data).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries);
+            }
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct Endpoint { internal uint Low,High,Id; }
+            [StructLayout(LayoutKind.Explicit,Size=72)]
+            private struct PathInfo
+            {
+                [FieldOffset(0)] internal Endpoint Source;
+                [FieldOffset(12)] internal uint SourceIndex;
+                [FieldOffset(20)] internal Endpoint Target;
+                [FieldOffset(60)] internal uint Available;
+                [FieldOffset(68)] internal uint Flags;
+            }
+            [StructLayout(LayoutKind.Explicit,Size=64)]
+            private struct ModeInfo
+            {
+                [FieldOffset(0)] internal uint Kind;
+                [FieldOffset(28)] internal int Left;
+                [FieldOffset(32)] internal int Top;
+            }
+            [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+            private struct SourceName
+            {
+                internal uint Type,Size;
+                internal Endpoint Source;
+                [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] internal string Name;
+            }
+            [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+            private struct TargetName
+            {
+                internal uint Type,Size;
+                internal Endpoint Target;
+                internal uint Flags,Technology,Edid,Connector;
+                [MarshalAs(UnmanagedType.ByValTStr,SizeConst=64)] internal string Friendly;
+                [MarshalAs(UnmanagedType.ByValTStr,SizeConst=128)] internal string Path;
+            }
+            [DllImport("user32.dll",ExactSpelling=true)]
+            private static extern int GetDisplayConfigBufferSizes(uint flags,out uint paths,out uint modes);
+            [DllImport("user32.dll",ExactSpelling=true)]
+            private static extern int QueryDisplayConfig(uint flags,ref uint count,[Out] PathInfo[] paths,
+                ref uint modeCount,[Out] ModeInfo[] modes,IntPtr topology);
+            [DllImport("user32.dll",ExactSpelling=true)]
+            private static extern int DisplayConfigGetDeviceInfo(ref SourceName source);
+            [DllImport("user32.dll",ExactSpelling=true)]
+            private static extern int DisplayConfigGetDeviceInfo(ref TargetName target);
+            internal override Route[] Active()
+            {
+                const uint ActiveOnly=2;
+                uint count,modeCount;
+                if(GetDisplayConfigBufferSizes(ActiveOnly,out count,out modeCount)!=0 || count==0 || count>1024 || modeCount>4096)
+                    throw new InvalidOperationException("无法读取 Windows 显示设备列表。");
+                var paths=new PathInfo[count];
+                var modes=new ModeInfo[modeCount];
+                if(QueryDisplayConfig(ActiveOnly,ref count,paths,ref modeCount,modes,IntPtr.Zero)!=0)
+                    throw new InvalidOperationException("无法核实当前屏幕连接，请刷新。");
+                var routes=new Route[count];
+                for(int i=0;i<count;i++)
+                {
+                    var p=paths[i];
+                    var source=new SourceName {Type=1,Size=(uint)Marshal.SizeOf(typeof(SourceName)),Source=p.Source};
+                    var target=new TargetName {Type=2,Size=(uint)Marshal.SizeOf(typeof(TargetName)),Target=p.Target};
+                    if((p.Flags&1)==0 || p.Available==0 || p.SourceIndex>=modeCount || modes[p.SourceIndex].Kind!=1 ||
+                        DisplayConfigGetDeviceInfo(ref source)!=0 ||
+                        DisplayConfigGetDeviceInfo(ref target)!=0 || String.IsNullOrEmpty(source.Name))
+                        throw new InvalidOperationException("无法核实全部活动屏幕的显示路径。");
+                    routes[i]=new Route { Name=source.Name,Path=target.Path,
+                        Left=modes[p.SourceIndex].Left, Top=modes[p.SourceIndex].Top };
+                }
+                return routes;
+            }
+
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+            private static extern bool EnumDisplaySettingsW(string name,int index,ref Mode value);
+            [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
+            private static extern int ChangeDisplaySettingsExW(string name,ref Mode value,IntPtr hwnd,uint flags,IntPtr extra);
+            internal override Mode Current(string name)
+            {
+                var value=new Mode {Size=220};
+                if(!EnumDisplaySettingsW(name,-1,ref value))
+                    throw new InvalidOperationException("无法读取屏幕当前分辨率。");
+                return value;
+            }
+            internal override Mode[] Supported(string name)
+            {
+                var values=new List<Mode>();
+                for(int index=0;index<16384;index++)
+                {
+                    var value=new Mode {Size=220};
+                    if(!EnumDisplaySettingsW(name,index,ref value)) return values.ToArray();
+                    values.Add(value);
+                }
+                throw new InvalidOperationException("显示模式列表异常，无法确认支持的刷新率。");
+            }
+            internal override int Change(string name,Mode value,bool test)
+            {
+                // DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY
+                value.Fields=0x007C0000;
+                return ChangeDisplaySettingsExW(name,ref value,IntPtr.Zero,test ? 2u : 0u,IntPtr.Zero);
+            }
+            internal override Trial ProbeTrial(string name,int hz)
+            {
+                var custom=NvidiaTrial.Probe(name,hz);
+                return new Trial {Apply=custom.Apply,Restore=custom.Restore};
+            }
+            internal override void Wait() { Thread.Sleep(125); }
+        }
+    }
+}

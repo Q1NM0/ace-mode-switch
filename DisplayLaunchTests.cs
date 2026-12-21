@@ -52,7 +52,29 @@ namespace LocalAceSwitch
             restoreFailure=false;
             s.Restore();
             Expect(!s.Active);
-            Console.WriteLine("PASS explicit stretch, timeout, failed launch, manual restore, game exit and retry");
+            calls.Clear();
+            Action apply=()=>calls.Add("screen");
+            Action undo=()=>calls.Add("reset");
+            s.Begin("first",apply,undo);
+            s.Accept(false,null);
+            Expect(String.Join(" ",calls)=="screen disable restore reset");
+            calls.Clear();
+            changed=false;
+            try { s.Begin("first",apply,undo); throw new Exception("race"); }
+            catch(InvalidOperationException) { Expect(!s.Active && String.Join(" ",calls)=="screen disable reset"); }
+            changed=true;
+            calls.Clear();
+            try { s.Begin("first",()=>{throw new ArgumentException();},undo); throw new Exception("failed resolution"); }
+            catch(ArgumentException) { Expect(!s.Active && String.Join(" ",calls)=="reset"); }
+            bool failUndo=true;
+            calls.Clear();
+            s.Begin("first",apply,()=>{if(failUndo) throw new InvalidOperationException();undo();});
+            try { s.Restore(); throw new Exception("ignored pending rollback"); }
+            catch(InvalidOperationException) { Expect(s.Active); }
+            failUndo=false;
+            s.Restore();
+            Expect(!s.Active && String.Join(" ",calls)=="screen disable restore reset");
+            Console.WriteLine("PASS resolution, monitor, cancellation, failed launch, game exit, undo order and retry");
         }
     }
 }

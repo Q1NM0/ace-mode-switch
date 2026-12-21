@@ -17,6 +17,11 @@ try {
         & $compiler @common /target:exe "/main:LocalAceSwitch.${part}Tests" "/out:${part}Tests.exe" @backend "$part.cs" "${part}Tests.cs"
         if ($LASTEXITCODE) { throw "$part test compilation failed." }
     }
+    $display = 'NvidiaScale.cs','NvidiaTrial.cs','MonitorDevice.cs','ScreenMode.cs'
+    foreach ($part in 'ScreenMode','NvidiaScale','NvidiaTrial') {
+        & $compiler @common /target:exe "/main:LocalAceSwitch.${part}Tests" "/out:${part}Tests.exe" @display "${part}Tests.cs"
+        if ($LASTEXITCODE) { throw "$part test compilation failed." }
+    }
     & $compiler @common /target:exe /main:LocalAceSwitch.ComponentReportTests /out:ComponentReportTests.exe @backend ComponentReportTests.cs
     if ($LASTEXITCODE) { throw 'Component report test build failed.' }
     $exitSupport = '/r:UIAutomationClient.dll','/r:UIAutomationTypes.dll','LauncherTray.cs','ExitWindows.cs','WeGameRegistration.cs','LauncherRules.cs','LauncherProfiles.cs','DedicatedLaunchers.cs'
@@ -73,7 +78,7 @@ try {
     & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs MonitorDevice.cs @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

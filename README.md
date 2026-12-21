@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日常使用和游戏前切换启动设置。点选模式可以先看变更清单，确认后才会应用。
 
-**[下载 4.19 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.19.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
+**[下载 4.20 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.20.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
 
 ## 开始使用
 
@@ -19,11 +19,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ### 按需使用 4:3 拉伸
 
-- 打开「更多」→「4:3 拉伸」。多屏时请先核对目标监视器。正常打开游戏、切换模式和游戏自启都不会改动显示设备。
-- 国服无畏契约的登录器通过核验后才会显示专用按钮。切到 ACE 模式并确认就绪后，点「拉伸并打开无畏契约」，确认画面可见，再从原登录器进入游戏。退出游戏后自动恢复，10 分钟内未检测到游戏也会恢复。
-- 其他情况可手动临时禁用，使用后点「恢复监视器」。拉伸期间可最小化拉伸窗口，关闭窗口会尝试恢复。
-- 只操作设备管理器中的监视器。画面可能闪烁或黑屏，15 秒内没有确认会尝试恢复。异常中断时可在设备管理器的「监视器」中重新启用对应设备。工具不改分辨率、显卡缩放或游戏设置，具体拉伸效果取决于设备和游戏版本。
-- NVIDIA 用户若已有正常拉伸效果，可沿用原设置。若使用 4:3 仍有黑边，可核对 NVIDIA 控制面板 → 显示 → 调整桌面大小和位置 → 缩放 → 全屏。「覆盖游戏和程序设置的缩放模式」也会影响其他程序，请先记下原值，按需选择。详见 [NVIDIA 缩放说明](https://www.nvidia.com/content/Control-Panel-Help/vLatest/zh-cn/mergedProjects/nvdspCHS/Adjust_Desktop_Size_and_Position_-_Windows_Vista_and_Later.htm)。
+- 打开「更多」→「4:3 拉伸」，核对目标监视器。普通启动、切换模式和游戏自启都不会启用拉伸。
+- 工具优先使用已有的 1568×1080，尽量保持当前刷新率。若当前档位不支持该尺寸，就选择不高于当前的最高可用档位。若缺少这一尺寸，支持的 NVIDIA 设备会尝试临时添加，退出后撤销。设备或驱动不支持时停止操作。
+- NVIDIA 用户可先在 NVIDIA App 中勾选「覆盖由游戏和程序设置的缩放模式」。该选项也会影响其他程序，工具会保留你的选择。支持自动缩放的驱动会收到「全屏幕 · 显示器」请求，工具会回读核对。实际缩放由驱动和显示器协同完成。若提示手动设置，请先记下原值，再在显卡设置中选择全屏缩放并确认。
+- 国服登录器通过核验后才显示快捷按钮。切到 ACE 模式并确认就绪后，点「拉伸并打开无畏契约」，确认画面正常，再从原登录器进入游戏。退出游戏或 10 分钟内未检测到游戏时，工具会尝试恢复。
+- 也可单独开启拉伸。切换时可能短暂黑屏，15 秒内未确认画面会尝试恢复。保持拉伸窗口开启，可最小化。用完关闭窗口，工具会尝试恢复本次改动。若异常中断，可在设备管理器的「监视器」中重新启用对应设备，并在显示设置中核对分辨率。手动改过的缩放选项请按需还原。
+
+1568×1080 为拉伸方案使用的分辨率，和严格 4:3 的比例不同。实际结果取决于设备、显卡驱动和游戏内设置。可查阅 [NVIDIA 控制面板缩放说明](https://www.nvidia.com/content/Control-Panel-Help/vLatest/zh-cn/mergedProjects/nvdspCHS/Adjust_Desktop_Size_and_Position_-_Windows_Vista_and_Later.htm) 和 [NVIDIA 显示控制接口](https://docs.nvidia.com/nvapi/group__dispcontrol.html)。
 
 ### 协助退出
 
@@ -83,13 +85,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ## 下载校验
 
-4.19 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
+4.20 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.19.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.20.0-x64.exe
 ```
 
-该版本 EXE 的 SHA-256 为 `2CCD8A250D6BA724EE52E26C1883A317C6506D64FB913C1B4C7DA053B090CDCA`。自行编译会生成新的包标识，文件哈希会不同。
+该版本 EXE 的 SHA-256 为 `B30F5992227003ECFD330F492EA729B7B1ABC26AC7C10D7B3468FD6DF4550E3B`。自行编译会生成新的包标识，文件哈希会不同。
 
 ## 构建和测试
 
@@ -101,7 +103,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.19.0-x64.exe
 # 仅编译，在根目录生成 AceModeSwitch.exe、ModeLogin.exe 和测试程序
 .\Build.ps1
 
-# 编译后运行自动测试，监视器变更使用模拟设备
+# 编译后运行自动测试，显示设置和设备变更使用模拟环境
 .\Test.ps1
 
 # 额外打包和检查 MSI、EXE，产物位于 artifacts 下的独立目录
