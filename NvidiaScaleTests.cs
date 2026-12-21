@@ -5,8 +5,40 @@ namespace LocalAceSwitch
     internal static class NvidiaScaleTests
     {
         private static void Assert(bool test) { if(!test) throw new Exception("Unexpected scaling state"); }
+        private static void Refused(Action work)
+        {
+            try { work(); }
+            catch(InvalidOperationException) { return; }
+            throw new Exception("Expected refusal to restore saved scaling");
+        }
+        private static void SavedScaling()
+        {
+            int current=1,writes=0;
+            Action<int,int> write=(expected,value)=>{ Assert(current==1 && expected==1); current=value; writes++; };
+            Func<NvidiaScale> fresh=()=>NvidiaScale.Capture(()=>current,write);
+            NvidiaScale.RestoreSavedOn(fresh(),5);
+            NvidiaScale.RestoreSavedOn(fresh(),5);
+            Assert(current==5 && writes==1);
+            foreach(int value in new[]{0,-1,4,9,255})
+            {
+                current=1;
+                Refused(()=>NvidiaScale.RestoreSavedOn(fresh(),value));
+                current=value;
+                Refused(()=>NvidiaScale.RestoreSavedOn(fresh(),5));
+            }
+            current=7;
+            Refused(()=>NvidiaScale.RestoreSavedOn(fresh(),5));
+            current=1;
+            var stale=fresh();
+            current=7;
+            Refused(()=>NvidiaScale.RestoreSavedOn(stale,5));
+            Assert(current==7 && writes==1);
+            Refused(()=>NvidiaScale.RestoreSavedOn(NvidiaScale.Capture(()=>1,(expected,value)=>{}),5));
+            Console.WriteLine("PASS saved scaling restored once, invalid and edited settings preserved, readback enforced (mock)");
+        }
         internal static void Main(string[] args)
         {
+            SavedScaling();
             int current=1, calls=0;
             Action<int,int> write=(expected,value)=>{ Assert(current==expected); current=value; calls++; };
             var same=NvidiaScale.Capture(()=>current,write);

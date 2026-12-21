@@ -223,13 +223,13 @@ namespace LocalAceSwitch
         }
 
         internal static string Describe() { return Inspect().Report(); }
-        internal static void Apply(Mode mode, Plan preview)
+        internal static void Apply(Mode mode, Plan preview,Action saveOption=null)
         {
             if (preview == null || preview.Issues.Count != 0 || preview.Edits.Count == 0)
                 throw new InvalidOperationException("没有可以应用的变更。");
             try
             {
-                WithLock(() => Commit(new SystemStore(),mode,preview,true));
+                WithLock(() => Commit(new SystemStore(),mode,preview,true,saveOption));
                 Activity.Log("切换成功", Name(mode) + "，" + preview.Edits.Count + " 项配置");
             }
             catch (Exception failure)
@@ -326,7 +326,7 @@ namespace LocalAceSwitch
                 "登记与文件检查结果不一致。请刷新状态，核对「故障诊断」。");
             plan.Check(report.CanPause, report.ServiceAccessDenied ? DeniedStatus : report.Unknown ? UnknownUse : Occupied);
         }
-        internal static void Commit(SystemStore store, Mode mode, Plan preview, bool protect = false)
+        internal static void Commit(SystemStore store, Mode mode, Plan preview, bool protect = false,Action saveOption=null)
         {
             if (preview.OpenClient && !ClientInfo.VerifyPublisher(preview.ClientPath))
                 throw new InvalidOperationException("无法验证启动器签名，未修改配置。");
@@ -360,6 +360,9 @@ namespace LocalAceSwitch
                 if (actual.Edits.Count + actual.Issues.Count != 0 ||
                     !String.Equals(plan.ClientPath, actual.ClientPath, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("配置回读与所选模式不一致。");
+                // The optional preference is an atomic write. Keep it last:
+                // a failed save must roll back the mode changes too.
+                if(mode==Mode.Ace && saveOption!=null) saveOption();
             });
         }
     }
@@ -443,7 +446,7 @@ namespace LocalAceSwitch
         }
         internal string ReportWithStatus(string status)
         {
-            return "ACE 模式切换 4.22　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
+            return "ACE 模式切换 4.23　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
                 "\r\n状态　" + status + "\r\n本次开机\r\nACE 预启动驱动　" + Driver +
                 "\r\nACE 托盘　" + Tray + "\r\n内存完整性　" + Integrity +
                 "\r\nACE 安装检查　" + Duplicates.Summary +

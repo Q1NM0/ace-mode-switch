@@ -73,6 +73,10 @@ try {
     & $compiler @common /target:exe /main:LocalAceSwitch.BackupCatalogTests /out:BackupCatalogTests.exe BackupCatalog.cs BackupCatalogTests.cs
     if ($LASTEXITCODE) { throw 'Backup catalog test build failed.' }
     $registration = 'BackupCatalog.cs','RegistrationArchive.cs','RegistrationRecovery.cs','RegistrationWindows.cs'
+    & $compiler @common /target:exe /main:LocalAceSwitch.DisplayRecordTests /out:DisplayRecordTests.exe @backend @display @registration DisplayRecord.cs DisplayRecordTests.cs
+    if ($LASTEXITCODE) { throw 'Display record tests build failed.' }
+    & $compiler @common /target:exe /out:RetainedDisplayTests.exe RetainedDisplay.cs RetainedDisplayTests.cs
+    if ($LASTEXITCODE) { throw 'Retained display test build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.RegistrationRecoveryTests /out:RegistrationRecoveryTests.exe @backend @registration RegistrationRecoveryTests.cs
     if ($LASTEXITCODE) { throw 'Registration recovery test build failed.' }
     & $compiler @common /r:System.Drawing.dll /target:exe /main:LocalAceSwitch.DiagnosticsTests /out:DiagnosticsTests.exe @backend Diagnostics.cs TrayArtwork.cs DiagnosticsTests.cs
@@ -82,7 +86,7 @@ try {
     & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs SwitchStretch.cs DisplayRecoveryPanel.cs DisplayRecord.cs RetainedDisplay.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

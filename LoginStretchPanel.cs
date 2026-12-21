@@ -25,6 +25,8 @@ namespace LocalAceSwitch
         {
             try
             {
+                if(DisplayRecord.Read()!=null)
+                    throw new InvalidOperationException("上次保留的拉伸还未恢复。请打开工具，点「恢复显示设置」后再启动游戏。");
                 var session=await Task.Run(()=>LoginStretchSession.Check(loginGame,loginTicket));
                 if(!closed) StretchSheet(null,session).ShowDialog();
             }
@@ -49,7 +51,8 @@ namespace LocalAceSwitch
                 catch(Exception) { corrupt=true; }
             }
             var match=saved.Length==2 ? entries.FirstOrDefault(x=>LoginStretchSession.Key(x)==saved[0]) : null;
-            string caption=corrupt ? "需检查" : match!=null ? "已开启" : saved.Length==0 ? "关闭" : "暂停";
+            bool atSwitch=saved.Length==2 && saved[0]=="switch";
+            string caption=corrupt ? "需检查" : atSwitch?"切换时":match!=null ? "已开启" : saved.Length==0 ? "关闭" : "暂停";
             var button=Command("自启拉伸 · "+caption,delegate {
                 try
                 {
@@ -61,7 +64,12 @@ namespace LocalAceSwitch
                     Engine.WithLock(delegate {
                         if(game==null)
                         {
-                            UserData.Current.WriteStretch(null,null);
+                            if(screen!=null && atSwitch)
+                            {
+                                ScreenMode.Probe(screen.Id);
+                                UserData.Current.WriteStretch("switch",screen.Id);
+                            }
+                            else UserData.Current.WriteStretch(null,null);
                             return;
                         }
                         string id=LoginStretchSession.Key(game);
@@ -111,6 +119,14 @@ namespace LocalAceSwitch
             note.Margin=new Thickness(0,9,0,0);
             body.Children.Add(note);
             var eligible=entries.Where(x=>LoginStretchSession.Key(x)!=null).ToArray();
+            bool atSwitch=saved.Length==2 && saved[0]=="switch";
+            if(atSwitch)
+            {
+                enable.Content="应用 ACE 模式时开启 4:3 拉伸";
+                var standalone=new ComboBoxItem {Content="切换到 ACE 时拉伸"};
+                games.Items.Add(standalone);
+                games.SelectedItem=standalone;
+            }
             foreach(var g in eligible)
             {
                 var entry=new ComboBoxItem { Tag=g, Content=g.Title,ToolTip=g.Game.Root };
@@ -146,13 +162,15 @@ namespace LocalAceSwitch
             Action render=delegate {
                 bool on=enable.IsChecked==true;
                 games.IsEnabled=displays.IsEnabled=on;
+                note.Text=atSwitch && games.SelectedIndex==0 ? "切换到 ACE 时才会更改画面。保存后不改变当前显示。" :
+                    "登录时请通过 Windows 授权。15 秒内未确认画面，将恢复显示设置并跳过该游戏。";
                 var g=games.SelectedItem==null ? null : (StartupOption)((ComboBoxItem)games.SelectedItem).Tag;
                 var m=displays.SelectedItem==null ? null : (MonitorItem)((ComboBoxItem)displays.SelectedItem).Tag;
                 save.IsEnabled=!on;
                 status.Foreground=Muted;
-                if(eligible.Length==0) status.Text="请先在「游戏自启」里为一款可独立启动的游戏开启自启。";
+                if(eligible.Length==0 && !atSwitch) status.Text="请先在「游戏自启」里为一款可独立启动的游戏开启自启。";
                 else if(!on) status.Text="已关闭。保存后按原方式自启，不改变分辨率。";
-                else if(g==null) status.Text="请选择游戏。已停用、共享或重复的自启项不能联动。";
+                else if(g==null && !(atSwitch && games.SelectedIndex==0)) status.Text="请选择游戏。已停用、共享或重复的自启项不能联动。";
                 else if(error!=null || m==null) status.Text=error??"请连接并选择对应的监视器。";
                 else
                 {
@@ -161,9 +179,8 @@ namespace LocalAceSwitch
                         var display=ScreenMode.Probe(m.Id);
                         bool auto=NvidiaScale.ForDisplay(display.DeviceName).Supported;
                         status.Foreground=Accent;
-                        status.Text=display.Description+(auto?"  ·  显示器全屏缩放":"  ·  需手动核对缩放")+
-                            (g.Game.IsValorant || !String.IsNullOrEmpty(g.Game.SteamId) ?
-                                "\n关闭游戏后自动恢复。":"\n这款启动器无法确认游戏退出，用完请关闭拉伸窗口恢复。");
+                        status.Text=atSwitch && games.SelectedIndex==0 ? display.Description+"  ·  将在切换时再次确认" : display.Description+(auto?"  ·  显示器全屏缩放":"  ·  需手动核对缩放")+
+                            (display.IsTrial?"\n临时试用需要保留窗口。":"\n确认后自动退出，用完重新打开工具恢复。");
                         save.IsEnabled=true;
                     }
                     catch(Exception e) { status.Text=e.Message;status.Foreground=Alert; }

@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{6E9B5A1F-12F8-4FAE-AA79-DE8E5172945B}";
+        private const string ProductId = "{C732C763-B6D5-418F-A523-BDE73F9EE140}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -537,7 +537,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.22　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.23　·　升级时可分别选择程序和数据的位置。",items,null);
             items.Children.Add(Line("默认不在后台常驻",Ink,true));
             Note(items,"点 × 或「退出工具」会完全退出，已保存的模式继续生效。最小化会留在任务栏。",false);
             var hide = Command("本次收至托盘",delegate { action = "tray"; panel.Close(); });
@@ -552,7 +552,7 @@ namespace LocalAceSwitch
             items.Children.Add(location);
             if (InstallLocation.IsInstalled)
             {
-                var move = Command("更改数据位置…",delegate { DataFolderPage(panel,location).ShowDialog(); });
+                var move = Command("更改数据位置…",delegate { if(CanMoveDisplayData(panel)) DataFolderPage(panel,location).ShowDialog(); });
                 move.Margin = new Thickness(0,0,0,14);
                 items.Children.Add(move);
             }
@@ -601,7 +601,7 @@ namespace LocalAceSwitch
                 await RefreshView();
                 return;
             }
-            if (action == "remove") await RemoveTool();
+            if (action == "remove" && CanMoveDisplayData(Window)) await RemoveTool();
         }
 
         private const string PauseBeforeRemoval = "这台电脑仍有暂停的 ACE 启动项。请先退出游戏和启动器，在主窗口应用 ACE 模式，恢复启动设置后再卸载。";

@@ -16,9 +16,13 @@ namespace LocalAceSwitch
         }
         private sealed class Fake : Display.Backend
         {
+            internal string ExpectedName=Name;
             internal string[] Paths={"link2"};
             internal Route[] Map={new Route{Name=@"\\.\DISPLAY1",Path="link1"},new Route{Name=Name,Path="LINK2",Left=-2560}};
             internal ModeValue Now=Value(144,2560,1440);
+            internal ModeValue Saved=Value(144,2560,1440);
+            internal int SavedReads,Persists;
+            internal Func<Fake,ModeValue,int> OnPersist;
             internal List<ModeValue> Modes=new List<ModeValue> { Value(144,2560,1440),Value(240),Value(120),Value(144),Value(60) };
             internal List<ModeValue> Writes=new List<ModeValue>();
             internal int Tests,Waits;
@@ -31,11 +35,25 @@ namespace LocalAceSwitch
             internal override Route[] Active() { return Map; }
             internal override ModeValue Current(string name)
             {
-                Require(name==Name,"current screen");
+                Require(name==ExpectedName,"current screen");
                 if(OnRead!=null) OnRead(this);
                 return Now;
             }
-            internal override ModeValue[] Supported(string name) { Require(name==Name,"enumerated screen");return Modes.ToArray(); }
+            internal override ModeValue[] Supported(string name) { Require(name==ExpectedName,"enumerated screen");return Modes.ToArray(); }
+            internal override ModeValue Stored(string name)
+            {
+                Require(name==ExpectedName,"saved screen");
+                SavedReads++;
+                return Saved;
+            }
+            internal override int Persist(string name,ModeValue value)
+            {
+                Require(name==ExpectedName && Tests>0 && Modes.Any(x=>x.Matches(value)),"persist only a tested enumerated mode");
+                Persists++;
+                if(OnPersist!=null) return OnPersist(this,value);
+                Saved=Now=value;
+                return 0;
+            }
             internal override Display.Trial ProbeTrial(string name,int hz)
             {
                 Require(name==Name && hz==Now.Hz,"only the selected source at the current rate");
@@ -45,7 +63,7 @@ namespace LocalAceSwitch
             }
             internal override int Change(string name,ModeValue m,bool test)
             {
-                Require(name==Name && Modes.Any(x=>x.Matches(m)),"only enumerated settings on the selected device");
+                Require(name==ExpectedName && Modes.Any(x=>x.Matches(m)),"only enumerated settings on the selected device");
                 if(test) Tests++;
                 else Writes.Add(m);
                 if(OnChange!=null) return OnChange(this,m,test);
@@ -245,6 +263,185 @@ namespace LocalAceSwitch
             Require(verify.Writes.Count==2,"retry after topology restored");
             Console.WriteLine("PASS preflight, changing capabilities, late clone, stale path and external mode verification (mock)");
         }
+        private static void PersistedModes()
+        {
+            var f=new Fake();
+            var plan=f.Probe();
+            plan.Apply();
+            plan.Restore();
+            Require(f.Persists==0 && f.SavedReads==0,"ordinary stretch never uses the saved mode");
+            f=new Fake();
+            plan=f.Probe();
+            plan.ApplyPersistent();
+            Require(f.Now.Matches(Value()) && f.Saved.Matches(Value()) && f.Persists==1 && f.Writes.Count==0 &&
+                f.Tests==2 && f.SavedReads>=3,"verify both live and saved modes on apply");
+            plan.VerifyApplied();
+            plan.Restore();
+            plan.Restore();
+            var original=Value(144,2560,1440);
+            Require(f.Persists==2 && f.Now.Matches(original) && f.Saved.Matches(original),"manual persistent rollback");
+            foreach(bool changedDesktop in new[]{false,true})
+            foreach(bool changedSaved in new[]{false,true})
+            {
+                var next=new Fake { Now=changedDesktop?Value():original, Saved=changedSaved?Value():original };
+                Display.RestorePersistentOn(next,Id,"link2",original,Value());
+                Display.RestorePersistentOn(next,Id,"link2",original,Value());
+                Require(next.Now.Matches(original) && next.Saved.Matches(original) &&
+                    next.Persists==(changedSaved?1:0) && next.Writes.Count==(changedDesktop&&!changedSaved?1:0),
+                    "restore each combination of actual and saved modes exactly once");
+            }
+            f=new Fake();
+            f.OnPersist=(x,m)=>{ x.Saved=m; return m.Matches(original)?0:1; };
+            Refused(f.Probe().ApplyPersistent);
+            Require(f.Now.Matches(original) && f.Saved.Matches(original) && f.Persists==2,"rollback after restart-required partial change");
+            Console.WriteLine("PASS persistent vs temporary, both readbacks, saved/current combinations and rollback after restart-required (mock)");
+        }
+        private static void PersistentGuards()
+        {
+            var original=Value(144,2560,1440);
+            var target=Value();
+            foreach(string reason in new[]{"preference","during preflight","trial","rejected","clone"})
+            {
+                var f=new Fake();
+                if(reason=="trial")
+                {
+                    f.Modes.RemoveAll(m=>m.X==1568);
+                    f.Custom=new Display.Trial {
+                        Apply=()=>{throw new Exception("unexpected trial");},
+                        Restore=()=>{throw new Exception("unexpected trial rollback");}
+                    };
+                }
+                var plan=f.Probe();
+                if(reason=="preference") f.Saved=Value(120);
+                f.OnChange=(x,m,test)=>{
+                    Require(test,"unwanted write "+reason);
+                    if(m.Matches(target))
+                    {
+                        if(reason=="during preflight") x.Saved=Value(120);
+                        if(reason=="clone") x.Map[0].Name=Name;
+                        if(reason=="rejected") return -2;
+                    }
+                    return 0;
+                };
+                Refused(plan.ApplyPersistent);
+                plan.Restore();
+                Require(f.Persists==0 && f.Writes.Count==0 && f.Now.Matches(original),"preflight "+reason);
+            }
+            foreach(string reason in new[]{"stored only","desktop only","no change","failure","external"})
+            {
+                var f=new Fake();
+                var plan=f.Probe();
+                f.OnPersist=(x,m)=>{
+                    if(m.Matches(original)) { x.Saved=x.Now=m; return 0; }
+                    if(reason=="stored only") x.Saved=m;
+                    if(reason=="desktop only") x.Now=m;
+                    if(reason=="failure") { x.Now=x.Saved=m; return -1; }
+                    if(reason=="external") { x.Now=m; x.Saved=Value(120); }
+                    return 0;
+                };
+                Refused(plan.ApplyPersistent);
+                if(reason=="external")
+                {
+                    Require(f.Persists==1 && f.Writes.Count==0 && f.Saved.Matches(Value(120)),"preserve changed preference");
+                    f.Saved=target;
+                }
+                plan.Restore();
+                Require(f.Now.Matches(original) && f.Saved.Matches(original) && f.Persists<=2 && f.Writes.Count<=1,
+                    "failed apply rollback "+reason);
+            }
+            foreach(string reason in new[]{"live edit","saved edit","late edit","unavailable","no confirmation"})
+            {
+                var f=new Fake { Now=target,Saved=target };
+                if(reason=="live edit") f.Now=Value(60);
+                if(reason=="saved edit") f.Saved=Value(60);
+                if(reason=="late edit") f.OnChange=(x,m,test)=>{ x.Saved=Value(120); return 0; };
+                if(reason=="unavailable") f.Modes.RemoveAll(m=>m.Matches(original));
+                if(reason=="no confirmation") f.OnPersist=(x,m)=>{ x.Now=m; return 0; };
+                Refused(()=>Display.RestorePersistentOn(f,Id,"link2",original,target));
+                Require(f.Persists==(reason=="no confirmation"?1:0) && f.Writes.Count==0 && f.Waits<=15,
+                    "fail safely "+reason);
+                if(reason=="no confirmation")
+                {
+                    f.OnPersist=null;
+                    Display.RestorePersistentOn(f,Id,"link2",original,target);
+                    Require(f.Saved.Matches(original) && f.Persists==2,"manual retry restores missing preference");
+                }
+            }
+            var partial=new Fake { Now=target,Saved=target };
+            partial.OnPersist=(x,m)=>{ x.Saved=m;return 1; };
+            Display.RestorePersistentOn(partial,Id,"link2",original,target);
+            Require(partial.Persists==1 && partial.Writes.Count==1 && partial.Saved.Matches(original) &&
+                partial.Now.Matches(original),"one non-persistent fallback after successful registry write");
+            Console.WriteLine("PASS saved profile conflicts, unsupported trials, stale modes, partial saves, readback and retry (mock)");
+        }
+        private static void SavedRestore()
+        {
+            var desktop=Value(720,1920);
+            var stretch=Value(720);
+            var first=new Fake { Now=desktop };
+            first.Modes.AddRange(new[]{desktop,stretch});
+            var plan=first.Probe();
+            plan.Apply();
+            Require(plan.MonitorId==Id && plan.Link=="LINK2" && plan.OriginalMode.Matches(desktop) &&
+                plan.TargetMode.Matches(stretch),"saved identity and both exact modes");
+            var next=new Fake { Now=first.Now };
+            next.Modes.AddRange(new[]{desktop,stretch});
+            var saved=plan.OriginalMode;
+            saved.Size=0; // Persistent data includes no raw driver fields.
+            Display.RestoreSavedOn(next,plan.MonitorId,plan.Link,saved,plan.TargetMode);
+            Require(next.Now.Matches(desktop) && next.Tests==1 && next.Writes.Count==1 &&
+                next.Writes[0].Size==220 && next.TrialProbes==0,"restore only an enumerated mode in a new process");
+            Display.RestoreSavedOn(next,Id,"link2",desktop,stretch);
+            Require(next.Tests==1 && next.Writes.Count==1 && next.Waits>=4 &&
+                Display.VerifiedNameOn(next,Id,"link2",desktop)==Name,"stable idempotent restore and scaling route");
+            Console.WriteLine("PASS cross-process saved 720 Hz mode, identity, stable readback and no repeated writes (mock)");
+        }
+        private static void SavedGuard()
+        {
+            var desktop=Value(144,2560,1440);
+            var stretch=Value();
+            foreach(var reason in new[]{"instance","path","clone","manual","unsupported","stale","test",
+                "resolution","overclock","refresh","orientation","bits","flags","zero","invalid"})
+            {
+                var f=new Fake { Now=stretch };
+                string id=Id,link="link2";
+                var original=desktop;
+                var target=stretch;
+                if(reason=="instance") id+="0";
+                if(reason=="path") link="link1";
+                if(reason=="clone") f.Map[0].Name=Name;
+                if(reason=="manual") f.Now=Value(120);
+                if(reason=="unsupported") f.Modes.RemoveAll(m=>m.Matches(original));
+                if(reason=="stale") f.OnChange=(x,m,test)=>{ x.Map[1].Name=@"\\.\DISPLAY3"; return 0; };
+                if(reason=="test") f.OnChange=(x,m,test)=>-1;
+                if(reason=="resolution") target.X=1600;
+                if(reason=="overclock") target.Hz=240;
+                if(reason=="refresh") target.Hz=1;
+                if(reason=="orientation") target.Orientation=1;
+                if(reason=="bits") original.Bits=target.Bits=16;
+                if(reason=="flags") original.Flags=target.Flags=2;
+                if(reason=="zero") original.Y=0;
+                if(reason=="invalid") original.Hz=UInt32.MaxValue;
+                Refused(()=>Display.RestoreSavedOn(f,id,link,original,target));
+                Require(f.Writes.Count==0 && f.Tests<=1 && f.Waits<=15 && f.TrialProbes==0,"saved guard "+reason);
+            }
+            var retry=new Fake { Now=stretch,Paths=new string[0] };
+            retry.OnWait=x=>{
+                if(x.Waits!=2) return;
+                x.Paths=new[]{"link2"};
+                x.ExpectedName=x.Map[1].Name=@"\\.\DISPLAY4";
+            };
+            Display.RestoreSavedOn(retry,Id,"link2",desktop,stretch);
+            Require(retry.Writes.Count==1 && Display.VerifiedNameOn(retry,Id,"LINK2",desktop)==@"\\.\DISPLAY4",
+                "find the new source only on the same physical interface");
+            Refused(()=>Display.VerifiedNameOn(retry,Id,"link1",desktop));
+            retry.Now=Value(120);
+            Refused(()=>Display.VerifiedNameOn(retry,Id,"link2",desktop));
+            retry.Now=desktop;
+            retry.OnRead=x=>x.Map[1].Path=x.Paths[0]="replacement";
+            Refused(()=>Display.VerifiedNameOn(retry,Id,"link2",desktop));
+            Console.WriteLine("PASS reconnect, renumbered source, saved device mismatch, stale scaling path and edited modes (mock)");
+        }
         private static void AutoRestore()
         {
             var original=Value(720,1920);
@@ -402,7 +599,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }

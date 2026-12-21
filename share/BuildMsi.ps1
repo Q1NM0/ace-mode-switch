@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $sourceDir = (Get-Item -LiteralPath $Source).FullName
 & (Join-Path $PSScriptRoot 'BuildLocations.ps1')
-$fileName = 'ACE-Mode-Switch-4.22-x64.msi'
+$fileName = 'ACE-Mode-Switch-4.23-x64.msi'
 if ($TestOnly) { $fileName = 'TEST-ONLY-' + $fileName }
 if (!$Output) { $Output = Join-Path $PSScriptRoot $fileName }
 $outFile = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Output)
@@ -16,9 +16,9 @@ if ([IO.Path]::GetExtension($outFile) -ine '.msi') { throw 'Expected a .msi outp
 if ($TestOnly -and [IO.Path]::GetFileName($outFile) -notlike 'TEST-ONLY-*') {
     throw 'Test output must start with TEST-ONLY-.'
 }
-$productCode = '{6E9B5A1F-12F8-4FAE-AA79-DE8E5172945B}'
+$productCode = '{C732C763-B6D5-418F-A523-BDE73F9EE140}'
 $upgradeCode = '{D233BB31-FF60-4704-84DD-BE4F4FC63878}'
-if ($TestOnly) { $productCode = '{CEFF827D-8E7F-4919-9BE9-2493BBF8B60A}' }
+if ($TestOnly) { $productCode = '{4E623323-22DC-4575-BF2E-ECCA0ABCC7D3}' }
 $stage = Join-Path $PSScriptRoot ('msibuild-' + [guid]::NewGuid().ToString('N'))
 [void][IO.Directory]::CreateDirectory($stage)
 $msi = Join-Path $stage 'product.msi'
@@ -30,8 +30,8 @@ $app = Get-Item -LiteralPath (Join-Path $stage $payload[0])
 $helper = Get-Item -LiteralPath (Join-Path $stage $payload[1])
 $version = $app.VersionInfo.FileVersion
 if ($version -ne $helper.VersionInfo.FileVersion -or
-    ($version -ne '4.22.0.0' -and !($TestOnly -and $version -eq '4.21.0.0'))) {
-    throw "Expected matching 4.22.0.0 payloads. Got $version and $($helper.VersionInfo.FileVersion)."
+    ($version -ne '4.23.0.0' -and !($TestOnly -and $version -eq '4.22.0.0'))) {
+    throw "Expected matching 4.23.0.0 payloads. Got $version and $($helper.VersionInfo.FileVersion)."
 }
 if ($TestOnly) { Write-Warning 'TEST ONLY. This package has an installation block and a separate ProductCode.' }
 # Work with bare ASCII file names to keep machine paths out of the cabinet.
@@ -99,8 +99,8 @@ try {
     [void](Invoke-MsiMethod $db 'Import' @($stage,'cp.idt'))
     $summary = $db.GetType().InvokeMember('SummaryInformation','GetProperty',$null,$db,@(16))
     $meta = @{
-        1 = 936; 2 = 'Installation Database'; 3 = 'ACE 模式切换 4.22'; 4 = 'Local ACE Mode Switch'
-        5 = 'Installer,Windows,x64'; 6 = 'ACE 模式切换 4.22 安装包'; 7 = 'x64;2052'
+        1 = 936; 2 = 'Installation Database'; 3 = 'ACE 模式切换 4.23'; 4 = 'Local ACE Mode Switch'
+        5 = 'Installer,Windows,x64'; 6 = 'ACE 模式切换 4.23 安装包'; 7 = 'x64;2052'
         9 = [guid]::NewGuid().ToString('B').ToUpperInvariant(); 14 = 500; 15 = 2
         18 = 'Windows Installer'; 19 = 2
     }
@@ -111,7 +111,7 @@ try {
     Write-MsiTable Property 'Property Value' 's72 l0' Property @(
         'ProductName~ACE 模式切换'
         'Manufacturer~Local ACE Mode Switch'
-        'ProductVersion~4.22.0'
+        'ProductVersion~4.23.0'
         "ProductCode~$productCode"
         "UpgradeCode~$upgradeCode"
         'ProductLanguage~2052'
@@ -131,8 +131,8 @@ try {
     # Keep the component identities introduced with the configurable paths in 4.3.
     # An empty Remove field means ALL. 258 = OnlyDetect + VersionMinInclusive.
     Write-MsiTable Upgrade 'UpgradeCode VersionMin VersionMax Language Attributes Remove ActionProperty' 's38 S20 S20 S255 i4 S255 s72' 'UpgradeCode VersionMin VersionMax Language Attributes' @(
-        "$upgradeCode~~4.22.0~~0~~ACE_OLDER"
-        "$upgradeCode~4.22.0~~~258~~ACE_SAME_OR_NEWER"
+        "$upgradeCode~~4.23.0~~0~~ACE_OLDER"
+        "$upgradeCode~4.23.0~~~258~~ACE_SAME_OR_NEWER"
     )
     Write-MsiTable Directory 'Directory Directory_Parent DefaultDir' 's72 S72 l255' Directory @(
         'TARGETDIR~~SourceDir'
@@ -216,13 +216,13 @@ try {
         'Heading~Microsoft YaHei UI~12~~1'
     )
     Write-MsiTable Dialog 'Dialog HCentering VCentering Width Height Attributes Title Control_First Control_Default Control_Cancel' 's72 i2 i2 i2 i2 I4 L128 s50 S50 S50' Dialog @(
-        'Maintenance~50~50~360~183~3~ACE 模式切换 4.22 卸载~Cancel~Cancel~Cancel'
-        'Progress~50~50~380~154~1~ACE 模式切换 4.22~Cancel~~Cancel'
-        'ConfirmCancel~50~50~315~111~3~ACE 模式切换 4.22~Continue~Continue~Continue'
-        'Finish~50~50~380~163~3~ACE 模式切换 4.22~OK~OK~OK'
-        'Canceled~50~50~380~154~3~ACE 模式切换 4.22~OK~OK~OK'
-        'Failed~50~50~380~196~3~ACE 模式切换 4.22~OK~OK~OK'
-        'InstallerError~50~50~380~163~65539~ACE 模式切换 4.22~ErrorText~~'
+        'Maintenance~50~50~360~183~3~ACE 模式切换 4.23 卸载~Cancel~Cancel~Cancel'
+        'Progress~50~50~380~154~1~ACE 模式切换 4.23~Cancel~~Cancel'
+        'ConfirmCancel~50~50~315~111~3~ACE 模式切换 4.23~Continue~Continue~Continue'
+        'Finish~50~50~380~163~3~ACE 模式切换 4.23~OK~OK~OK'
+        'Canceled~50~50~380~154~3~ACE 模式切换 4.23~OK~OK~OK'
+        'Failed~50~50~380~196~3~ACE 模式切换 4.23~OK~OK~OK'
+        'InstallerError~50~50~380~163~65539~ACE 模式切换 4.23~ErrorText~~'
     )
     Write-MsiTable Control 'Dialog_ Control Type X Y Width Height Attributes Property Text Control_Next Help' 's72 s50 s20 i2 i2 i2 i2 I4 S50 L0 S50 L50' 'Dialog_ Control' @(
         'Maintenance~Title~Text~16~12~326~23~3~~{\Heading}确定卸载 ACE 模式切换吗？~~'

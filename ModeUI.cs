@@ -155,6 +155,7 @@ namespace LocalAceSwitch
             restore.Click += async delegate { await Maintenance(); };
             Get<Button>("Games").Click += async delegate { await Games(); };
             Get<Button>("Stretch").Click += async delegate { await ShowStretch(); };
+            Get<Button>("UndoStretch").Click += async delegate { await RestoreHome(); };
             Get<Button>("History").Click += delegate { if (!busy) History(); };
             Get<Button>("Updates").Click += delegate { ShowUpdates(); };
             Get<Button>("ExitTool").Click += delegate { Window.Close(); };
@@ -211,7 +212,8 @@ namespace LocalAceSwitch
         {
             if(Window.WindowState!=WindowState.Normal || Get<Border>("DetailsBody").Visibility==Visibility.Visible) return;
             var area=SystemParameters.WorkArea;
-            double target=Math.Min(area.Height, (AtRest ? 302 : 465)+(ToolsOpen ? 48 : 0));
+            double target=Math.Min(area.Height, (AtRest ? 302 : 465)+(ToolsOpen ? 48 : 0)+
+                (Get<Border>("DisplayRecovery").Visibility==Visibility.Visible ? 58 : 0));
             // Respect manual window sizing. Content stays scrollable on small screens.
             if(Math.Abs(Window.Height-preferredHeight)<1)
             {
@@ -307,6 +309,7 @@ namespace LocalAceSwitch
             inspect.IsEnabled = !busy;
             Get<Button>("Backups").IsEnabled = !busy;
             Get<Button>("Stretch").IsEnabled = !busy;
+            Get<Button>("UndoStretch").IsEnabled = !busy;
             restore.IsEnabled = ready;
             Get<Button>("Games").IsEnabled = Get<Button>("History").IsEnabled = ready;
             Get<Button>("Updates").IsEnabled = !busy;
@@ -519,6 +522,7 @@ namespace LocalAceSwitch
         {
             SetBusy(true);
             notice = result;
+            RefreshDisplayRecord();
             SetMessage("正在读取启动配置并核对 ACE 组件…", false);
             try
             {
@@ -566,11 +570,16 @@ namespace LocalAceSwitch
 
         private Window ApplyWindow(Mode target, Plan plan)
         {
+            return ConfirmMode(target,plan,null);
+        }
+        private Window ConfirmMode(Mode target,Plan plan,SwitchStretch choice)
+        {
             bool pause = target == Mode.Daily;
             var rows = new StackPanel();
             rows.Children.Add(Line(pause
                 ? "将通过 Windows 启动设置暂停已核实的 ACE 驱动、服务和托盘的后续启动。游戏自启选择会保留。"
                 : "将恢复 ACE 启动设置。预启动驱动随系统加载，游戏按「游戏自启」中的选择启动。", Ink));
+            if(!pause) OfferStretch(rows,choice);
             Note(rows, "不同版本的组件可能不同。无法确认的组件保持不变，已运行的组件不会被强制停止。", false);
             if (plan.CoverageWarning) Note(rows, "部分项目无法核实，已跳过。可在「故障诊断」中查看详情。", true);
             if (plan.MissingNotice != null) Note(rows,plan.MissingNotice,false);
@@ -582,7 +591,8 @@ namespace LocalAceSwitch
             foreach (Edit edit in plan.Edits) ChangeRow(rows,edit,plan.Edits.Count > 4);
             Note(rows, state.HasBackup ? "已保留原设置备份。" : "应用前会自动备份原设置。", false);
             return Sheet(pause ? "确认应用日常模式" : "确认应用 ACE 模式",
-                "无需手动退出 ACE 托盘。若仍在对局，请取消本次操作。", rows, "确认应用");
+                "无需手动退出 ACE 托盘。若仍在对局，请取消本次操作。", rows, "确认应用",
+                !pause && choice!=null ? new Action<Button>(choice.Bind) : null);
         }
 
         private async Task ApplySelected()
@@ -598,20 +608,54 @@ namespace LocalAceSwitch
             Mode target = selected.Value;
             if (!await PrepareSwitch(target) || closed || !CanApply || selected != target) return;
             Plan approved = Current;
-            if (ApplyWindow(target, approved).ShowDialog() != true || closed) return;
+            SwitchStretch choice=null;
+            if(target==Mode.Ace)
+            {
+                SetBusy(true);
+                try { choice=await Task.Run(()=>SwitchStretch.Load()); }
+                finally { if(!closed) SetBusy(false); }
+                if(closed || selected!=target || approved!=Current || !CanApply) return;
+            }
+            if (ConfirmMode(target,approved,choice).ShowDialog()!=true || closed) return;
             applying = true;
             SetBusy(true);
-            SetMessage("正在复核预览、备份并保存启动配置…", false);
+            string result=null;
+            bool stretch=choice!=null && choice.Selected;
+            bool committed=false;
             try
             {
-                await Task.Run(() => Engine.Apply(target, approved));
+                if(stretch)
+                {
+                    SetMessage("正在保存原显示设置并应用拉伸…",false);
+                    await Task.Run(()=>choice.Begin());
+                    if(!KeepDisplay(Window,choice.Description,false,false,true))
+                        result="已取消切换，原显示设置已恢复。";
+                }
+                if(result==null)
+                {
+                    SetMessage("正在复核预览、备份并保存启动配置…",false);
+                    Action saveOption=choice!=null && (stretch || choice.Changed) ? new Action(choice.Save) : null;
+                    await Task.Run(() => Engine.Apply(target,approved,saveOption));
+                    committed=true;
+                    if(stretch) result="已开启拉伸，重启后无需再点工具。用完请回到首页恢复。";
+                }
             }
             catch (Exception e)
             {
-                if (!closed) MessageBox.Show(Window, e.Message, "未能应用模式", MessageBoxButton.OK, MessageBoxImage.Warning);
+                result="未能应用模式。"+e.Message;
             }
-            finally { applying = false; }
-            if (!closed) await RefreshView();
+            if(!committed && stretch)
+            {
+                try { await Task.Run(()=>choice.Rollback()); }
+                catch(Exception e) { result="未确认显示设置已恢复，请在首页重试。"+e.Message; }
+            }
+            applying=false;
+            if(!closed)
+            {
+                if(!committed && result!=null && !result.StartsWith("已取消",StringComparison.Ordinal))
+                    MessageBox.Show(Window,result,"未能应用模式",MessageBoxButton.OK,MessageBoxImage.Warning);
+                await RefreshView(result);
+            }
         }
 
         private void Note(StackPanel panel, string text, bool warning)
@@ -619,7 +663,7 @@ namespace LocalAceSwitch
             panel.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap,
                 Foreground = warning ? Alert : Muted, Margin = new Thickness(0,10,0,0), LineHeight = 21 });
         }
-        private Window Sheet(string heading, string subheading, StackPanel body, string confirm, Action<Button> setup = null)
+        private Window Sheet(string heading, string subheading, StackPanel body, string confirm, Action<Button> setup = null,Action<Button> closeButton=null)
         {
             var area = SystemParameters.WorkArea;
             var dialog = new Window {
@@ -636,9 +680,10 @@ namespace LocalAceSwitch
             page.Children.Add(introduction);
             var bottom = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0,20,0,0) };
-            var cancel = new Button { Content = confirm == null ? "关闭" : "取消", IsCancel = true,
+            var cancel = new Button { Name="SheetClose", Content = confirm == null ? "关闭" : "取消", IsCancel = true,
                 MinWidth = 88, Style = (Style)Window.FindResource(typeof(Button)) };
             bottom.Children.Add(cancel);
+            if(closeButton!=null) closeButton(cancel);
             if (confirm != null)
             {
                 var ok = new Button { Content = confirm, MinWidth = 110, Background = ColorOf("#00796F"), BorderBrush = ColorOf("#00796F"),
@@ -818,8 +863,17 @@ namespace LocalAceSwitch
         private async Task RestartComputer()
         {
             if (busy || !CanRestart) return;
+            if(RefreshDisplayRecord() && (savedDisplay==null || !savedDisplay.Persistent))
+            {
+                if(MessageBox.Show(Window,"上次拉伸仍有恢复记录。为避免带着禁用的监视器重启，先恢复显示设置吗？恢复后会再请你确认重启。",
+                    "重启前恢复画面",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
+                await RestoreHome();
+                if(closed || RefreshDisplayRecord() || busy || !CanRestart) return;
+            }
             Mode mode = state.Saved.Value;
             string question = "电脑将按已保存的「" + Engine.Name(mode) + "」重新启动。\n\n请先保存所有工作。现在重启吗？";
+            if(savedDisplay!=null && savedDisplay.Persistent)
+                question="将保留拉伸，监视器重启后仍会禁用，存在黑屏风险。可取消后在首页恢复显示设置。\n\n"+question;
             if (MessageBox.Show(Window, question, "确认重启", MessageBoxButton.YesNo,
                 MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             SetBusy(true);

@@ -44,6 +44,9 @@ namespace LocalAceSwitch
             Expect(!LoginStretchSession.Matches(new[]{"china",display},"china",display+"A"));
             Expect(!LoginStretchSession.Matches(new[]{extra,display},"china",display));
             Expect(LoginStretchSession.Matches(new[]{"china",display},"china",display));
+            int later=0;
+            StretchChoice.Dispatch("china",new[]{"switch",display},()=>later++,delegate {throw new Exception("double stretch");});
+            Expect(later==1);
             Console.WriteLine("PASS opt-in per account, game and monitor; cancellation, mode, disabled, shared and stale startup gates (mock)");
         }
     }

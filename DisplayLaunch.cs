@@ -9,13 +9,10 @@ namespace LocalAceSwitch
         private readonly Func<string,bool,bool> set;
         private string owned;
         private Action undoDisplay;
-        private DateTime waitUntil;
-        private bool seen;
-        private int missing;
         internal bool Active { get { return owned!=null || undoDisplay!=null; } }
         internal bool MonitorPending { get { return owned!=null; } }
         internal bool ReEnabled { get; private set; }
-        internal bool Watching { get; private set; }
+        internal bool Confirmed { get; private set; }
 
         internal DisplayLaunch(Func<string,bool,bool> change) { set=change; }
         internal void Begin(string device,Action apply=null,Action undo=null)
@@ -34,28 +31,30 @@ namespace LocalAceSwitch
         }
         internal bool Accept(bool keep,Action launch)
         {
+            if(Confirmed) throw new InvalidOperationException("本次拉伸已确认。");
             if(!Active) throw new InvalidOperationException("没有正在使用的拉伸设置。");
             if(!keep) { Restore(); return false; }
             if(launch!=null)
             {
                 try { launch(); }
                 catch { Restore(); throw; }
-                seen=false;
-                missing=0;
-                waitUntil=DateTime.UtcNow.AddMinutes(10);
-                Watching=true;
             }
+            Confirmed=true;
             return true;
         }
-        internal bool Due(DateTime now,bool game)
+        // Relinquish only after the exact undo information is safely on disk.
+        internal void Retain(Action save)
         {
-            if(!Watching) return false;
-            if(game) { seen=true; missing=0; return false; }
-            return seen ? ++missing>=2 : now>=waitUntil;
+            if(!Confirmed || owned==null || save==null)
+                throw new InvalidOperationException("尚未确认画面，不能保留拉伸。");
+            save();
+            owned=null;
+            undoDisplay=null;
+            Confirmed=false;
         }
         internal void Restore()
         {
-            Watching=false;
+            Confirmed=false;
             if(owned!=null)
             {
                 set(owned,true);

@@ -90,6 +90,13 @@ namespace LocalAceSwitch
             byte[] recent = File.ReadAllBytes(Path.Combine(folder, "recent.bin"));
             Check(data.ReadStretch().Length == 0 && !File.Exists(path), "Old profile should default to off");
             Denied(() => helper.WriteStretch(Game, Screen));
+            Denied(() => helper.WriteStretch("switch", Screen));
+            data.WriteStretch("switch", Screen);
+            Check(helper.ReadStretch().SequenceEqual(new[]{"switch",Screen}), "Mode switch display choice lost");
+            foreach (var invalid in new[] { "Switch", "switch ", "switch\n", "switch1", "desktop" })
+                Blocked(() => data.WriteStretch(invalid, Screen), "Invalid mode switch choice");
+            Blocked(() => data.WriteStretch("switch", @"\\.\DISPLAY1"), "Switch choice requires a monitor ID");
+            Check(helper.ReadStretch().SequenceEqual(new[]{"switch",Screen}), "Bad edit changed mode switch choice");
             data.WriteStretch("china", Screen);
             Check(helper.ReadStretch().SequenceEqual(new[]{"china",Screen}), "Ordinary helper read failed");
             using (var token = WindowsIdentity.GetCurrent())

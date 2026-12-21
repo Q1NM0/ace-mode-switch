@@ -44,7 +44,11 @@ namespace LocalAceSwitch
     {
         private const int MonitorFullScreen=1; // NV_SCALING_MONITOR_SCALING (Balanced - Full Screen)
         internal readonly int Original;
-        internal bool Supported { get { return Original==1 || Original==2 || Original==3 || (Original>=5 && Original<=8); } }
+        internal static bool ValidOriginal(int value)
+        {
+            return value==MonitorFullScreen || value==2 || value==3 || (value>=5 && value<=8);
+        }
+        internal bool Supported { get { return ValidOriginal(Original); } }
         private readonly Func<int> read;
         private readonly Action<int,int> change;
         private bool changed;
@@ -83,17 +87,34 @@ namespace LocalAceSwitch
             change(before,MonitorFullScreen);
             if(read()!=MonitorFullScreen) throw new InvalidOperationException("显卡未确认显示器全屏缩放。");
         }
+        private void RestoreFullScreen(int original)
+        {
+            change(MonitorFullScreen,original);
+            if(read()!=original) throw new InvalidOperationException("请在 NVIDIA 应用中核对原缩放模式。");
+        }
+        internal static void RestoreSaved(string device,int original)
+        {
+            RestoreSavedOn(ForDisplay(device),original);
+        }
+        internal static void RestoreSavedOn(NvidiaScale display,int original)
+        {
+            if(!ValidOriginal(original) || !display.Supported)
+                throw new InvalidOperationException("无法核对之前的 NVIDIA 缩放模式，请检查显卡设置。");
+            // Capture binds the output ID. Read again before the compare-and-set
+            // so a later manual edit is not overwritten during reconnection.
+            var current=display.read();
+            if(current==original) return;
+            if(display.Original!=MonitorFullScreen || current!=MonitorFullScreen)
+                throw new InvalidOperationException("缩放模式已发生变化，已保留当前设置。");
+            display.RestoreFullScreen(original);
+        }
         internal void Restore()
         {
             if(!changed) return;
             var current=read();
             if(current==0 || current==255) throw new InvalidOperationException("无法确认原缩放模式，请重新核对。");
             // Do not overwrite a third-party change made since the game started.
-            if(current==MonitorFullScreen && Original!=current)
-            {
-                change(current,Original);
-                if(read()!=Original) throw new InvalidOperationException("请在 NVIDIA 应用中核对原缩放模式。");
-            }
+            if(current==MonitorFullScreen && Original!=current) RestoreFullScreen(Original);
             changed=false;
         }
 

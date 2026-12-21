@@ -1,0 +1,30 @@
+using System;
+using System.Collections.Generic;
+
+namespace LocalAceSwitch
+{
+    internal static class RetainedDisplayTests
+    {
+        private static void Assert(bool condition) { if(!condition) throw new Exception("Display recovery sequence"); }
+        private static void Main()
+        {
+            foreach(var fault in new[]{"none","monitor","display","scale","delete"})
+            {
+                bool failed=false;
+                var calls=new List<string>();
+                Action<string> step=x=>{calls.Add(x); if(!failed && fault==x) { failed=true; throw new InvalidOperationException(); }};
+                Action restore=()=>RetainedDisplay.Recover(()=>step("monitor"),()=>step("display"),()=>step("scale"),()=>step("delete"));
+                try { restore(); Assert(fault=="none"); }
+                catch(InvalidOperationException)
+                {
+                    Assert(fault!="none" && calls[calls.Count-1]==fault);
+                    Assert(fault=="delete" || !calls.Contains("delete"));
+                    calls.Clear();
+                    restore();
+                }
+                Assert(String.Join(" ",calls)=="monitor display scale delete");
+            }
+            Console.WriteLine("PASS recovery order, every partial failure keeps a retry, clear only on success");
+        }
+    }
+}

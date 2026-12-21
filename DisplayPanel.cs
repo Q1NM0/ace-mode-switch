@@ -15,20 +15,29 @@ namespace LocalAceSwitch
             SetBusy(true);
             try
             {
+                if(RefreshDisplayRecord())
+                {
+                    RecoverySheet(savedDisplay,displayProblem).ShowDialog();
+                    RefreshDisplayRecord();
+                    return;
+                }
                 var path=await Task.Run(()=>DesktopGame.Valorant());
                 if(!closed) StretchWindow(path).ShowDialog();
+                if(retainedExit && !closed) Window.Close();
             }
             catch(Exception e) { if(!closed) SetMessage(e.Message,true); }
             finally { if(!closed) SetBusy(false); }
         }
 
-        private bool KeepDisplay(Window owner,string device)
+        private bool KeepDisplay(Window owner,string device,bool trial,bool game,bool persist=false)
         {
             var rows=new StackPanel();
             rows.Children.Add(Line(device,Ink,true));
             var countdown=Line("15 秒内未确认将自动恢复。",Alert);
             rows.Children.Add(countdown);
-            var dialog=Sheet("画面仍然可见吗？","已调整分辨率并临时禁用监视器。画面异常时请等待自动恢复。",rows,"保留并继续");
+            var dialog=Sheet("画面仍然可见吗？",persist ? "将保留当前拉伸和监视器禁用状态。重启后若画面异常，可能需要进入安全模式恢复。":trial ? "当前分辨率仅供临时试用，需保留窗口。":
+                "已临时禁用监视器。确认后工具会退出。用完或重启前，请重新打开工具恢复。",rows,
+                persist?"保留并应用 ACE 模式":trial?"保留并继续":game?"确认并启动游戏":"确认并退出");
             dialog.Owner=owner;
             dialog.Topmost=true;
             var elapsed=Stopwatch.StartNew();
@@ -56,16 +65,15 @@ namespace LocalAceSwitch
         private Window StretchSheet(string path,LoginStretchSession signIn)
         {
             bool login=signIn!=null;
-            bool watch=!login || signIn.Watchable;
             var expiry=new DispatcherTimer { Interval=TimeSpan.FromSeconds(85) };
             var rows=new StackPanel();
+            Button exit=null;
             var dialog=Sheet(login?"自启拉伸":"4:3 拉伸",login?
                 "将为「"+signIn.Game.Name+"」开启拉伸并临时禁用所选监视器。确认画面后启动游戏。":
-                "按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null);
+                "按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null,null,b=>exit=b);
             dialog.ShowInTaskbar=true;
             dialog.ResizeMode=ResizeMode.CanMinimize;
             var session=new DisplayLaunch(MonitorDevice.Set);
-            var timer=new DispatcherTimer { Interval=TimeSpan.FromSeconds(4) };
             var picker=new ComboBox { MinHeight=34,Padding=new Thickness(8,5,8,5),
                 HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Center };
             System.Windows.Automation.AutomationProperties.SetName(picker,"选择监视器");
@@ -109,6 +117,7 @@ namespace LocalAceSwitch
             NameScope.SetNameScope(dialog,new NameScope());
             dialog.RegisterName("StretchStart",launch);
             dialog.RegisterName("StretchManual",manual);
+            dialog.RegisterName("StretchClose",exit);
             var note=Line("",Muted);
             note.Margin=new Thickness(0,13,0,0);
             rows.Children.Add(note);
@@ -122,6 +131,9 @@ namespace LocalAceSwitch
                 single.Visibility=only ? Visibility.Visible : Visibility.Collapsed;
                 single.Text=only ? device.Name : "";
                 bool active=session.Active;
+                bool canKeep=session.Confirmed && mode!=null && !mode.IsTrial;
+                exit.Content=canKeep?"退出并保留拉伸":active?"恢复并关闭":"关闭";
+                exit.IsEnabled=!working;
                 bool disabled=active || (device!=null && device.Problem==22);
                 bool automatic=scale!=null && scale.Supported;
                 bool canBegin=!finished && !working && !active && device!=null && device.Problem==0 && mode!=null &&
@@ -146,12 +158,12 @@ namespace LocalAceSwitch
                 restoreButton.IsEnabled=!working;
                 restoreButton.Content=active ? (session.MonitorPending ? "恢复原显示设置" : "重试恢复显示设置") : "恢复监视器";
                 note.Text=active && !session.MonitorPending ? "重试会重新核对原屏幕和显示设置，不会再次禁用监视器。" :
-                    active ? (session.Watching && watch ?
-                    "退出游戏后自动恢复。10 分钟内未检测到游戏也会恢复。":"使用完毕后点「恢复原显示设置」。")+
-                    "可最小化此窗口，关闭窗口也会恢复。" :
+                    active ? (canKeep ? "确认后自动退出并保留拉伸。用完重新打开，在首页恢复。":
+                    mode!=null && mode.IsTrial ? "临时试用的分辨率需要保持窗口开启。退出前请先恢复。":"请先恢复显示设置。") :
                     finished ? "请关闭窗口。可从游戏启动器手动启动。":
                     disabled ? (login?"所选监视器已经禁用，本次不会更改设备。":"该设备已禁用。仅在你点击恢复时重新启用。"):
                     "屏幕可能闪烁。15 秒内未确认画面将自动恢复。"+
+                    (mode!=null && mode.IsTrial?"\n临时试用模式只在窗口开启时有效。":"")+
                     (path!=null && !ready ? "\n启动国服前，请先切到 ACE 模式并按提示重启。":"");
             };
             Action<string,bool> report=(message,error)=>{
@@ -217,7 +229,6 @@ namespace LocalAceSwitch
                 bool dismiss=false;
                 working=true;
                 if(login) { expiry.Stop(); finished=true; }
-                timer.Stop();
                 render();
                 try
                 {
@@ -247,6 +258,8 @@ namespace LocalAceSwitch
                     }
                     var display=mode;
                     var scalingPlan=scale;
+                    if(DisplayRecord.Read()!=null)
+                        throw new InvalidOperationException("已保留上次拉伸，请回到首页恢复。");
                     if(display==null || scalingPlan==null || (!scalingPlan.Supported && approval.IsChecked!=true))
                         throw new InvalidOperationException("请核对分辨率及缩放设置。");
                     report("正在应用 "+display.Description+"…",false);
@@ -263,20 +276,20 @@ namespace LocalAceSwitch
                             scalingPlan.Restore();
                         }
                     }));
-                    bool keep=KeepDisplay(dialog,display.Description);
+                    bool keep=KeepDisplay(dialog,display.Description,display.IsTrial,game);
                     Action open=game ? new Action(()=>DesktopGame.Open(path)) : null;
-                    if(login && keep) report("请在 60 秒内完成游戏启动器授权。超时将尝试恢复画面，启动器仍可能打开。",false);
+                    if(login && game && keep) report("请在 60 秒内完成游戏启动器授权。超时将尝试恢复画面，启动器仍可能打开。",false);
                     bool accepted=login ? await Task.Run(()=>session.Accept(keep,signIn.Open)) : session.Accept(keep,open);
                     if(accepted)
                     {
-                        report(display.Description+(game && watch ? "  ·  等待游戏启动":"  ·  拉伸已开启"),false);
-                        if(game && watch) timer.Start();
+                        report(display.Description+(game ? "  ·  已请求启动游戏":"  ·  拉伸已开启"),false);
+                        dismiss=!display.IsTrial;
                     }
                     else { dismiss=login; reload(); describe(); if(mode!=null) report("已取消，原显示设置已恢复。",false); }
                 }
                 catch(Exception e)
                 {
-                    if(!restore && session.Active && !session.Watching)
+                    if(!restore && session.Active && !session.Confirmed)
                     {
                         try { session.Restore(); }
                         catch(Exception retry) { report(retry.Message+" 请重试恢复。",true); return; }
@@ -297,20 +310,38 @@ namespace LocalAceSwitch
             launch.Click+=async delegate { await change(false,true); };
             manual.Click+=async delegate { await change(false,login); };
             restoreButton.Click+=async delegate { await change(true,false); };
-            timer.Tick+=async delegate {
-                if(working || !session.Watching) return;
-                try
-                {
-                    bool running=login ? signIn.Running() : ValorantRunning();
-                    if(running) report("游戏正在运行，退出游戏后自动恢复。",false);
-                    if(session.Due(DateTime.UtcNow,running)) await change(true,false);
-                }
-                catch(Exception) { report("无法确认游戏状态，用完后请手动恢复。",true); }
-            };
             dialog.Closing+=delegate(object sender,System.ComponentModel.CancelEventArgs args) {
                 if(working) { args.Cancel=true; return; }
-                timer.Stop();
                 if(!session.Active) return;
+                if(session.Confirmed)
+                {
+                    if(mode!=null && !mode.IsTrial)
+                    {
+                        try
+                        {
+                            var record=new DisplayRecord {
+                                Monitor=mode.MonitorId, Link=mode.Link,
+                                Original=mode.OriginalMode, Target=mode.TargetMode,
+                                Enable=session.MonitorPending,
+                                Scale=scale!=null && scale.NeedsRestore?scale.Original:0
+                            };
+                            session.Retain(record.Save);
+                            retainedExit=true;
+                        }
+                        catch(Exception ex)
+                        {
+                            args.Cancel=true;
+                            report("未能保存恢复记录，窗口已保留。请重试或先恢复显示设置。"+ex.Message,true);
+                        }
+                        return;
+                    }
+                    if(MessageBox.Show(dialog,"此屏幕使用临时试用分辨率，无法在退出后保留。恢复显示设置并关闭窗口吗？",
+                        "当前为临时试用",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)
+                    {
+                        args.Cancel=true;
+                        return;
+                    }
+                }
                 try { session.Restore(); }
                 catch(Exception e)
                 {

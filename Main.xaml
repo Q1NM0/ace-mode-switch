@@ -139,7 +139,7 @@
           </Canvas>
         </Border>
         <TextBlock Text="ACE 模式切换" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Margin="10,0,0,0"/>
-        <TextBlock Text="v4.22" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
+        <TextBlock Text="v4.23" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
         <Button x:Name="More" DockPanel.Dock="Right" Style="{StaticResource Link}" AutomationProperties.Name="更多" ToolTip="4:3 拉伸、游戏自启、备份、诊断与设置">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="更多"/><Path x:Name="MoreArrow" Style="{StaticResource Icon}" Stroke="#596D7E" Width="14" Height="12" Margin="6,3,0,0" Data="M2,3 L7,8 12,3" RenderTransformOrigin="0.5,0.5"/>
@@ -171,6 +171,12 @@
         <Button x:Name="Restore" Style="{StaticResource Link}" Content="设置" AutomationProperties.Name="设置与卸载"/>
         <Button x:Name="ExitTool" Style="{StaticResource Link}" Content="退出工具" ToolTip="完全退出，已保存的模式继续生效"/>
           </WrapPanel>
+        </Border>
+        <Border x:Name="DisplayRecovery" Visibility="Collapsed" Padding="23,8" Background="#F4F7F9" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Hairline}">
+          <DockPanel>
+            <Button x:Name="UndoStretch" DockPanel.Dock="Right" Content="恢复显示设置" Padding="14,5" MinHeight="36" Margin="12,0,0,0"/>
+            <TextBlock x:Name="RetainedSummary" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+          </DockPanel>
         </Border>
         <StackPanel Margin="26,0,26,0">
         <DockPanel x:Name="Hero" Margin="0,22,0,4" LastChildFill="True">

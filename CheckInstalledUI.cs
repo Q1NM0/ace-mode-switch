@@ -405,6 +405,62 @@ internal static class CheckInstalledUI
         }
         finally { sheet.Close(); }
     }
+    private static void PreviewDisplayRecovery(object ui,Window main,string prefix)
+    {
+        var type=ui.GetType();
+        var present=type.GetMethod("PresentDisplayRecord",Private);
+        var record=Activator.CreateInstance(type.Assembly.GetType("LocalAceSwitch.DisplayRecord",true),true);
+        var before=Field(record,"Original");
+        Put(before,"X",1920u); Put(before,"Y",1080u); Put(before,"Hz",720u);
+        Put(record,"Original",before);
+        var undo=(Button)main.FindName("UndoStretch");
+        var banner=(Border)main.FindName("DisplayRecovery");
+        try
+        {
+            present.Invoke(ui,new object[]{record,null});
+            Pump();
+            Require(undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
+                (string)undo.Content=="恢复显示设置" && ShowsText(main,"已保留拉伸"),"Recovery action hidden");
+            Capture(main,prefix+"-retained",1);
+            PreviewWindow((Window)type.GetMethod("RecoverySheet",Private).Invoke(ui,new object[]{record,null}),
+                prefix+"-restore-panel",delegate(Window popup)
+            {
+                Require(ShowsText(popup,"1920 × 1080") && ShowsText(popup,"已保留拉伸"),"Target missing");
+            });
+            present.Invoke(ui,new object[]{null,"Unavailable"});
+            Require((string)undo.Content=="查看原因","Unreadable record");
+            present.Invoke(ui,new object[]{null,null});
+            Require(!banner.IsVisible,"Empty recovery action visible");
+        }
+        finally { type.GetMethod("RefreshDisplayRecord",Private).Invoke(ui,null); }
+        Console.WriteLine("PASS one-click recovery banner, details, invalid and cleared state (no display writes)");
+    }
+    private static void PreviewSwitchStretch(object ui,string prefix)
+    {
+        var type=ui.GetType();
+        var option=type.GetNestedType("SwitchStretch",BindingFlags.NonPublic);
+        var choice=option.GetMethod("Load",BindingFlags.Static|BindingFlags.NonPublic).Invoke(null,null);
+        if(choice==null) return;
+        var plan=Field(ui,"Current");
+        var review=(Window)type.GetMethod("ConfirmMode",Private).Invoke(ui,new[]{Field(ui,"selected"),plan,choice});
+        PreviewWindow(review,prefix+"-switch-stretch",delegate(Window sheet)
+        {
+            var controls=(StackPanel)((ScrollViewer)((DockPanel)sheet.Content).Children[2]).Content;
+            var check=controls.Children.OfType<Border>().Select(x=>x.Child).OfType<StackPanel>()
+                .SelectMany(x=>x.Children.OfType<CheckBox>()).Single(x=>x.Name=="LinkStretch");
+            bool before=check.IsChecked==true;
+            Require(!(bool)Field(choice,"Changed") && check.IsVisible,"Wrong initial switch option");
+            check.IsChecked=!before;
+            Require((bool)Field(choice,"Changed"),"Stretch choice not linked");
+            if(before) check.IsChecked=true;
+            Capture(sheet,prefix+"-switch-linked",1);
+            Require(ShowsText(sheet,"黑屏") && (Field(choice,"Description")==null || ShowsText(sheet,"1568")),
+                "Missing launch or monitor details");
+            check.IsChecked=before;
+            Require(!(bool)Field(choice,"Changed"),"Cancelled option persisted");
+        });
+        Console.WriteLine("PASS ACE confirmation offers the registered game and display, no save");
+    }
     private static void PreviewSignIn(object ui,object entries,string prefix)
     {
         // Use the installed scan with a fresh in-memory preference. No parent
@@ -767,10 +823,12 @@ internal static class CheckInstalledUI
             var entries = method.Invoke(null,new object[] {null});
             PreviewWindow((Window)type.GetMethod("GamesWindow",Private).Invoke(ui,new[]{entries}),prefix + "-games");
             PreviewSignIn(ui,entries,prefix);
+            PreviewDisplayRecovery(ui,window,prefix);
             Console.WriteLine("PASS game list renders without launching a client");
             Console.WriteLine("PASS current saved state and daily preview");
             china.IsChecked = true;
             VerifyPreview(ui,window,false);
+            PreviewSwitchStretch(ui,prefix);
             Require(savedMode == "Ace" || !restart.IsEnabled, "Cannot restart for an unapplied selection");
             var summary = (string)type.GetMethod("Report",Private).Invoke(ui,null);
             Require((!apply.IsEnabled || summary.Contains("预览（尚未应用）")) && !summary.Contains(@":\") &&

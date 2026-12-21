@@ -100,6 +100,15 @@ namespace LocalAceSwitch
         {
             lock(Gate) return SetOn(new Windows(),id,enabled);
         }
+        internal static bool DisableForRestart(string id)
+        {
+            lock(Gate) return SetOn(new Windows(true),id,false);
+        }
+        internal static uint DisableFlags(bool persist)
+        {
+            const uint NoDisableUI=0x4, Persist=0x8; // cfgmgr32.h, never force or disable hardware.
+            return NoDisableUI | (persist?Persist:0u);
+        }
         internal static bool SetOn(Backend backend,string id,bool enabled)
         {
             if (!ValidId(id)) throw new InvalidOperationException("请选择列表中的监视器。");
@@ -126,7 +135,8 @@ namespace LocalAceSwitch
         {
             private const uint PresentOnly=2; // DIGCF_PRESENT, never DIGCF_ALLCLASSES
             private const uint HasProblem=0x400;
-            private const uint NoDisableUI=0x4; // No force or CM_DISABLE_PERSIST flag.
+            private readonly bool persist;
+            internal Windows(bool keepDisabled=false) { persist=keepDisabled; }
             private const int NoMoreItems=259;
             private const uint FriendlyName=12,Description=0;
             [StructLayout(LayoutKind.Sequential)]
@@ -210,7 +220,7 @@ namespace LocalAceSwitch
                 if (!Allowed(node) || node.Problem!=(enabled ? Disabled : 0) ||
                     !Same.Equals(node.Id,ReadId(node.Instance)) || node.Problem!=Status(node.Instance))
                     throw new InvalidOperationException("监视器状态已发生变化，请刷新后重试。");
-                return enabled ? CM_Enable_DevNode(node.Instance,0) : CM_Disable_DevNode(node.Instance,NoDisableUI);
+                return enabled ? CM_Enable_DevNode(node.Instance,0) : CM_Disable_DevNode(node.Instance,DisableFlags(persist));
             }
             internal override void Wait() { Thread.Sleep(125); }
         }

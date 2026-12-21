@@ -69,6 +69,7 @@ namespace LocalAceSwitch
             Require(Mon.SetOn(f,Display.ToLowerInvariant(),false),"disable");
             Require(!Mon.SetOn(f,Display,false) && f.Calls.Count==1,"disabled no-op");
             Require(Mon.SetOn(f,Display,true) && f.Calls.SequenceEqual(new[]{false,true}),"restore");
+            Require(Mon.DisableFlags(false)==4u && Mon.DisableFlags(true)==12u,"persist only with explicit consent");
             Console.WriteLine("PASS present monitors, idempotent disable and restore (mock)");
         }
         private static void Reject()

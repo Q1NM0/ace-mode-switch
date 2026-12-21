@@ -17,7 +17,6 @@ namespace LocalAceSwitch
                 return changed;
             });
             Action open=()=>calls.Add("open");
-            var now=DateTime.UtcNow;
             s.Begin("first");
             Expect(s.Active && !s.Accept(false,open) && !s.Active);
             Expect(String.Join(" ",calls)=="disable restore");
@@ -28,22 +27,22 @@ namespace LocalAceSwitch
             changed=true;
             calls.Clear();
             s.Begin("first");
-            Expect(s.Accept(true,open) && s.Watching);
-            Expect(!s.Due(now,false) && !s.Due(now,true) && !s.Due(now,false));
-            Expect(!s.Due(now,true) && !s.Due(now,false) && s.Due(now,false));
+            Expect(s.Accept(true,open) && s.Confirmed);
+            try { s.Accept(true,open); throw new Exception("double launch"); }
+            catch(InvalidOperationException) { Expect(s.Confirmed); }
             s.Restore();
             s.Restore();
-            Expect(!s.Active && !s.Watching && String.Join(" ",calls)=="disable open restore");
+            Expect(!s.Active && !s.Confirmed && String.Join(" ",calls)=="disable open restore");
             s.Begin("first");
             s.Accept(true,open);
-            Expect(s.Due(DateTime.UtcNow.AddMinutes(11),false));
+            Expect(s.Confirmed && s.Active);
             s.Restore();
             s.Begin("first");
             try { s.Accept(true,()=>{throw new ArgumentException();}); throw new Exception("failed launch"); }
             catch(ArgumentException) { Expect(!s.Active); }
             s.Begin("first");
             s.Accept(true,null);
-            Expect(!s.Watching && !s.Due(now.AddMinutes(12),false));
+            Expect(s.Confirmed && s.Active);
             try { s.Begin("second"); throw new Exception("second monitor"); }
             catch(InvalidOperationException) { Expect(s.Active); }
             restoreFailure=true;
@@ -82,7 +81,22 @@ namespace LocalAceSwitch
             restoreFailure=false;
             s.Restore();
             Expect(s.ReEnabled && !s.MonitorPending && !s.Active);
-            Console.WriteLine("PASS resolution, monitor, cancellation, failed launch, game exit, undo order and retry");
+            foreach(bool game in new[]{false,true})
+            {
+                calls.Clear();
+                s.Begin("first",apply,undo);
+                try { s.Retain(()=>calls.Add("save")); throw new Exception("unconfirmed kept"); }
+                catch(InvalidOperationException) { Expect(s.Active); }
+                Expect(s.Accept(true,game?open:null));
+                try { s.Retain(()=>{throw new UnauthorizedAccessException();}); throw new Exception("lost recovery"); }
+                catch(UnauthorizedAccessException) { Expect(s.Active && s.MonitorPending && s.Confirmed); }
+                s.Retain(()=>calls.Add("save"));
+                s.Restore();
+                Expect(!s.Active && !s.Confirmed);
+                Expect(String.Join(" ",calls)==(game?"screen disable open save":"screen disable save"));
+            }
+            Console.WriteLine("PASS keep on close only after confirmation and successful save, no restore or watcher");
+            Console.WriteLine("PASS resolution, monitor, cancellation, failed launch, double launch, undo order and retry");
         }
     }
 }

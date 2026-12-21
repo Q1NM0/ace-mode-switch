@@ -10,7 +10,8 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     & .\Build.ps1
-    $checks = @('LoginBridgeTests','StretchLoginTests','UserDataTests',
+    $checks = @('DisplayRecordTests','RetainedDisplayTests','VerifyModes',
+        'LoginBridgeTests','StretchLoginTests','UserDataTests',
         'NvidiaTrialTests','NvidiaScaleTests','ScreenModeTests',
         'DisplayLaunchTests','DesktopGameTests','MonitorDeviceTests',
         'SetupResultTests','UpdateTests','RuleTests','BackupCatalogTests','SingleInstanceTests',

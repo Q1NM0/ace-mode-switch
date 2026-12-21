@@ -214,7 +214,7 @@ namespace LocalAceSwitch
         private static void ValidateStretch(string game, string monitor)
         {
             if (game == null || game.Length > 32 ||
-                !Regex.IsMatch(game, @"\A(?:china|[0-9a-f]{32})\z", RegexOptions.CultureInvariant) ||
+                !Regex.IsMatch(game, @"\A(?:china|switch|[0-9a-f]{32})\z", RegexOptions.CultureInvariant) ||
                 monitor == null || monitor.Length >= 200 || monitor.Contains("..") ||
                 monitor.Contains(@"\.") || monitor.Contains(@".\") || monitor.EndsWith(".", StringComparison.Ordinal) ||
                 !Regex.IsMatch(monitor, @"\ADISPLAY\\[A-Za-z0-9_&.-]+\\[A-Za-z0-9_&.-]+\z", RegexOptions.CultureInvariant))

@@ -7,7 +7,7 @@ using System.Threading;
 
 namespace LocalAceSwitch
 {
-    // A one-session change on the desktop source of exactly one PnP monitor.
+    // A change on the desktop source of exactly one PnP monitor.
     // Probe never calls ChangeDisplaySettingsEx, even with CDS_TEST.
     internal sealed class ScreenMode
     {
@@ -15,13 +15,18 @@ namespace LocalAceSwitch
         private static readonly object Gate=new object();
         private const uint Width=1568,Height=1080;
         private const int Attempts=16;
-        internal readonly string DeviceName,Description;
+        internal readonly string Description;
+        internal string DeviceName { get; private set; }
         private readonly string monitor,link;
         private readonly Backend backend;
         private readonly Mode original,target;
         private readonly Trial trial;
         internal bool IsTrial { get { return trial!=null; } }
-        private bool pending,trialOpen;
+        internal string MonitorId { get { return monitor; } }
+        internal string Link { get { return link; } }
+        internal Mode OriginalMode { get { return original; } }
+        internal Mode TargetMode { get { return target; } }
+        private bool pending,trialOpen,persistent;
 
         // DEVMODEW. Preserve the driver's returned data. Only the five display
         // fields below are submitted; never move a desktop or change scaling.
@@ -58,9 +63,11 @@ namespace LocalAceSwitch
             internal abstract string[] Links(string id);
             internal abstract Route[] Active();
             internal abstract Mode Current(string name);
+            internal abstract Mode Stored(string name);
             internal abstract Mode[] Supported(string name);
             internal abstract Trial ProbeTrial(string name,int hz);
             internal abstract int Change(string name,Mode value,bool test);
+            internal abstract int Persist(string name,Mode value);
             internal abstract void Wait();
         }
         private static Route Find(Backend api,string id)
@@ -97,8 +104,7 @@ namespace LocalAceSwitch
             link=route.Path;
             DeviceName=route.Name;
             original=api.Current(DeviceName);
-            if(original.Hz<2 || original.Hz>Int32.MaxValue || original.Bits!=32 || original.X==0 || original.Y==0 ||
-                (original.Flags&2)!=0 || (original.Orientation&1)!=0)
+            if(!ValidOriginal(original))
                 throw new InvalidOperationException("请使用横向、逐行显示并确认当前刷新率。");
             var modes=api.Supported(DeviceName);
             if(!modes.Any(x=>x.Matches(original)))
@@ -128,11 +134,72 @@ namespace LocalAceSwitch
         {
             lock(Gate) return new ScreenMode(api,monitorId);
         }
+        private static bool ValidOriginal(Mode value)
+        {
+            return value.X>0 && value.X<=UInt16.MaxValue && value.Y>0 && value.Y<=UInt16.MaxValue &&
+                value.Hz>=2 && value.Hz<=UInt16.MaxValue && value.Bits==32 &&
+                (value.Flags&2)==0 && (value.Orientation==0 || value.Orientation==2);
+        }
+        internal static bool ValidSaved(Mode original,Mode target)
+        {
+            return ValidOriginal(original) && target.X==Width && target.Y==Height &&
+                target.Hz>=2 && target.Hz<=original.Hz && target.Bits==original.Bits &&
+                target.Orientation==original.Orientation && target.Flags==original.Flags;
+        }
+        // Do not probe a new stretch plan or trust a previous display number.
+        // Re-bind to the exact saved instance and interface during recovery.
+        private ScreenMode(Backend api,string id,string path,Mode before,Mode after)
+        {
+            if(String.IsNullOrWhiteSpace(path) || path.Length>=128 || !ValidOriginal(before))
+                throw new InvalidOperationException("无法核对原显示设备和模式，请检查恢复记录。");
+            backend=api;
+            monitor=id;
+            link=path;
+            original=before;
+            target=after;
+        }
+        internal static void RestoreSaved(string monitor,string link,Mode original,Mode target)
+        {
+            RestoreSavedOn(new Windows(),monitor,link,original,target);
+        }
+        internal static void RestoreSavedOn(Backend api,string monitor,string link,Mode original,Mode target)
+        {
+            if(!ValidSaved(original,target)) throw new InvalidOperationException("拉伸恢复记录中的显示模式无效。");
+            lock(Gate) new ScreenMode(api,monitor,link,original,target).RestorePending(null);
+        }
+        internal static void RestorePersistent(string monitor,string link,Mode original,Mode target)
+        {
+            RestorePersistentOn(new Windows(),monitor,link,original,target);
+        }
+        internal static void RestorePersistentOn(Backend api,string monitor,string link,Mode original,Mode target)
+        {
+            if(!ValidSaved(original,target)) throw new InvalidOperationException("拉伸恢复记录中的显示模式无效。");
+            lock(Gate)
+            {
+                var plan=new ScreenMode(api,monitor,link,original,target) { persistent=true };
+                plan.RestorePending(null);
+            }
+        }
+        internal static string VerifiedName(string monitor,string link,Mode original)
+        {
+            return VerifiedNameOn(new Windows(),monitor,link,original);
+        }
+        internal static string VerifiedNameOn(Backend api,string monitor,string link,Mode original)
+        {
+            lock(Gate)
+            {
+                var saved=new ScreenMode(api,monitor,link,original,original);
+                if(!saved.RecoveryRead().Matches(original))
+                    throw new InvalidOperationException("屏幕未保持原显示模式，已暂停恢复缩放。");
+                return saved.DeviceName;
+            }
+        }
         private void CheckRoute()
         {
             var route=Find(backend,monitor);
-            if(!Same.Equals(route.Name,DeviceName) || !Same.Equals(route.Path,link))
+            if(!Same.Equals(route.Path,link) || (DeviceName!=null && !Same.Equals(route.Name,DeviceName)))
                 throw new InvalidOperationException("监视器对应的屏幕已变化，请重新检查显示设置。");
+            if(DeviceName==null) DeviceName=route.Name;
         }
         private Mode Read()
         {
@@ -146,7 +213,7 @@ namespace LocalAceSwitch
         internal void VerifyApplied()
         {
             lock(Gate)
-                if(!Read().Matches(target))
+                if(!RecoveryRead().Matches(target))
                     throw new InvalidOperationException("屏幕未保持 "+Description+"，已停止后续操作。");
         }
         private void Test(Mode desired,Mode before)
@@ -155,7 +222,7 @@ namespace LocalAceSwitch
             if(!backend.Supported(DeviceName).Any(x=>x.Matches(desired)) ||
                 backend.Change(DeviceName,desired,true)!=0)
                 throw new InvalidOperationException("Windows 未通过 "+desired+" 的显示模式检查。");
-            if(!Read().Matches(before))
+            if(!RecoveryRead().Matches(before))
                 throw new InvalidOperationException("当前显示模式发生变化，请刷新后重试。");
         }
         private void ApplyTarget(ref Mode? partial)
@@ -167,28 +234,36 @@ namespace LocalAceSwitch
             }
             else
             {
-                int result=backend.Change(DeviceName,target,false);
+                int result=persistent ? backend.Persist(DeviceName,target) : backend.Change(DeviceName,target,false);
                 if(result!=0) throw new InvalidOperationException("Windows 未能切换到 "+target+"（代码 "+result+"）。");
             }
             // Roll back a partial driver result only in this same failed Apply
             // call, and only if it was present continuously from the first read.
-            var current=Read();
-            partial=current;
-            for(int i=1;i<Attempts && !current.Matches(target);i++)
+            // Never claim unrelated display changes during persistent setup.
+            int stable=0;
+            for(int i=0;i<Attempts;i++)
             {
-                backend.Wait();
-                current=Read();
-                if(partial.HasValue && !current.Matches(partial.Value)) partial=null;
+                if(i!=0) backend.Wait();
+                var current=RecoveryRead();
+                if(!persistent && i==0) partial=current.Active;
+                if(partial.HasValue && !current.Active.Matches(partial.Value)) partial=null;
+                stable=current.Matches(target) ? stable+1 : 0;
+                if(stable>=(persistent?2:1)) return;
             }
-            if(!current.Matches(target))
-                throw new InvalidOperationException("未能确认显示模式已切换到 "+target+"。");
+            throw new InvalidOperationException("未能确认显示模式已切换到 "+target+"。");
         }
-        internal void Apply()
+        internal void Apply() { ApplyMode(false); }
+        internal void ApplyPersistent() { ApplyMode(true); }
+        private void ApplyMode(bool save)
         {
             lock(Gate)
             {
                 if(pending) throw new InvalidOperationException("请先恢复原分辨率。");
-                if(!Read().Matches(original)) throw new InvalidOperationException("当前显示模式已变化，请刷新后再试。");
+                if(save && IsTrial) throw new InvalidOperationException("临时试用分辨率无法保存到下次登录。");
+                persistent=save;
+                if(!RecoveryRead().Matches(original))
+                    throw new InvalidOperationException(save ? "当前分辨率或刷新率与 Windows 保存的模式不同，请先核对显示设置。" :
+                        "当前显示模式已变化，请刷新后再试。");
                 if(original.Matches(target)) return;
                 Test(original,original);
                 if(IsTrial)
@@ -209,46 +284,60 @@ namespace LocalAceSwitch
                 }
             }
         }
-        private Mode RecoveryRead()
+        private struct State
+        {
+            internal Mode Active,Stored;
+            internal bool Matches(Mode mode) { return Active.Matches(mode) && Stored.Matches(mode); }
+            internal bool Matches(State other) { return Active.Matches(other.Active) && Stored.Matches(other.Stored); }
+        }
+        private State RecoveryRead()
         {
             var current=Read();
+            var stored=persistent ? backend.Stored(DeviceName) : current;
             // Re-enabling a monitor can rebuild the desktop path during the
             // settings query. Never accept the result for a different source.
             CheckRoute();
-            return current;
+            return new State { Active=current, Stored=stored };
         }
         private void Recover(Mode? partial)
         {
             // One bounded poll budget for path discovery, preflight and final
             // verification. Require two consecutive samples on the exact path.
-            Mode? previous=null;
-            bool verifyOnly=false;
+            State? previous=null;
+            bool verifyOnly=false,persistAttempted=false;
             InvalidOperationException issue=null;
             for(int i=0;i<Attempts;i++)
             {
                 if(i!=0) backend.Wait();
-                Mode now;
+                State now;
                 try { now=RecoveryRead(); }
                 catch(InvalidOperationException e)
                 {
                     issue=e;
-                    previous=partial=null;
+                    previous=null;
+                    partial=null;
                     continue;
                 }
-                if(partial.HasValue && !now.Matches(partial.Value)) partial=null;
+                if(partial.HasValue && !now.Active.Matches(partial.Value)) partial=null;
                 if(!previous.HasValue || !previous.Value.Matches(now))
                 {
                     previous=now;
                     continue;
                 }
                 if(!trialOpen && now.Matches(original)) return;
-                if(!now.Matches(original) && !now.Matches(target) && !partial.HasValue)
+                if(!now.Active.Matches(original) && !now.Active.Matches(target) && !partial.HasValue)
                 {
-                    issue=new InvalidOperationException("检测到其他显示模式 "+now+"，已保留当前设置。");
+                    issue=new InvalidOperationException("检测到其他显示模式 "+now.Active+"，已保留当前设置。");
+                    continue;
+                }
+                bool save=persistent && !now.Stored.Matches(original);
+                if(save && !now.Stored.Matches(target))
+                {
+                    issue=new InvalidOperationException("Windows 保存的显示模式已变化，已保留当前设置。");
                     continue;
                 }
                 // Leave room to verify the result. No repeated write on timeout.
-                if(verifyOnly || i>=Attempts-2) continue;
+                if(verifyOnly || (save && persistAttempted) || i>=Attempts-2) continue;
                 previous=null;
                 if(trialOpen)
                 {
@@ -259,15 +348,19 @@ namespace LocalAceSwitch
                     partial=null;
                     continue;
                 }
+                Mode desired;
                 try
                 {
-                    if(!backend.Supported(DeviceName).Any(x=>x.Matches(original)))
+                    // Never submit saved DEVMODE bytes. Use the current driver's
+                    // exact enumerated mode, including its native structure size.
+                    desired=backend.Supported(DeviceName).FirstOrDefault(x=>x.Matches(original));
+                    if(!desired.Matches(original))
                     {
                         issue=new InvalidOperationException("屏幕暂未提供原显示模式。");
                         continue;
                     }
                     if(!RecoveryRead().Matches(now)) { partial=null; continue; }
-                    int test=backend.Change(DeviceName,original,true);
+                    int test=backend.Change(DeviceName,desired,true);
                     // The OS can restore the desktop during CDS_TEST. Start
                     // sampling again rather than treating that as a failure or
                     // writing based on a stale mode or device mapping.
@@ -287,8 +380,12 @@ namespace LocalAceSwitch
                     partial=null;
                     continue;
                 }
-                verifyOnly=true;
-                int result=backend.Change(DeviceName,original,false);
+                // A driver may save the original for next login without changing
+                // the desktop. Allow a single dynamically applied fallback once
+                // the saved state is proven original. Never persist twice.
+                if(save) persistAttempted=true;
+                else verifyOnly=true;
+                int result=save ? backend.Persist(DeviceName,desired) : backend.Change(DeviceName,desired,false);
                 issue=result==0 ? null : new InvalidOperationException("Windows 未能恢复原显示模式（代码 "+result+"）。");
             }
             throw issue??new InvalidOperationException("显示模式尚未稳定。");
@@ -406,6 +503,14 @@ namespace LocalAceSwitch
                     throw new InvalidOperationException("无法读取屏幕当前分辨率。");
                 return value;
             }
+            internal override Mode Stored(string name)
+            {
+                const int RegistrySettings=-2;
+                var value=new Mode {Size=220};
+                if(!EnumDisplaySettingsW(name,RegistrySettings,ref value))
+                    throw new InvalidOperationException("无法读取 Windows 保存的显示模式。");
+                return value;
+            }
             internal override Mode[] Supported(string name)
             {
                 var values=new List<Mode>();
@@ -419,9 +524,19 @@ namespace LocalAceSwitch
             }
             internal override int Change(string name,Mode value,bool test)
             {
+                const uint TestOnly=2;
+                return Submit(name,value,test ? TestOnly : 0);
+            }
+            internal override int Persist(string name,Mode value)
+            {
+                const uint UpdateRegistry=1; // Current user only. No CDS_GLOBAL.
+                return Submit(name,value,UpdateRegistry);
+            }
+            private static int Submit(string name,Mode value,uint flags)
+            {
                 // DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY
                 value.Fields=0x007C0000;
-                return ChangeDisplaySettingsExW(name,ref value,IntPtr.Zero,test ? 2u : 0u,IntPtr.Zero);
+                return ChangeDisplaySettingsExW(name,ref value,IntPtr.Zero,flags,IntPtr.Zero);
             }
             internal override Trial ProbeTrial(string name,int hz)
             {

@@ -488,7 +488,24 @@ namespace LocalAceSwitch
             store.Write(VendorApproval,permission);
             var daily = Build(store,Mode.Daily,false);
             Require(!daily.OpenClient, "Daily unexpectedly starts an optional client");
-            Engine.Commit(store,Mode.Daily,daily);
+            int optionalWrites=0;
+            Engine.Commit(store,Mode.Daily,daily,false,()=>optionalWrites++);
+            Require(optionalWrites==0,"Daily changed the login stretch preference");
+            var acePlan=Build(store,Mode.Ace,false);
+            try
+            {
+                Engine.Commit(store,Mode.Ace,acePlan,false,delegate {
+                    optionalWrites++;
+                    throw new InvalidOperationException("test preference save failure");
+                });
+                throw new Exception("Lost a failed login stretch option");
+            }
+            catch(InvalidOperationException e)
+            {
+                Require(e.Message.Contains("test preference save failure") && optionalWrites==1 &&
+                    acePlan.Matches(Build(store,Mode.Ace,false)), "Option failure must roll back the mode switch");
+            }
+            Console.WriteLine("PASS login stretch opt-in rollback, daily choice preserved");
             Require(store.Read(Managed).Same(original) && store.Read(store.NativeLauncher).Same(original) &&
                 store.Read(VendorApproval).Same(permission), "Foreign login names or approvals overwritten");
             store.Write(new Slot { Hive = Machine, View = Native, Path = Services + "ACE-BOOT", Name = "Start" },Setting.From(null));
