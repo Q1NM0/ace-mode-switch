@@ -134,8 +134,9 @@ namespace LocalAceSwitch
                 manual.IsEnabled=canBegin;
                 restoreButton.Visibility=disabled ? Visibility.Visible : Visibility.Collapsed;
                 restoreButton.IsEnabled=!working;
-                restoreButton.Content=active ? "恢复原显示设置" : "恢复监视器";
-                note.Text=active ? (session.Watching ?
+                restoreButton.Content=active ? (session.MonitorPending ? "恢复原显示设置" : "重试恢复显示设置") : "恢复监视器";
+                note.Text=active && !session.MonitorPending ? "重试会重新核对原屏幕和显示设置，不会再次禁用监视器。" :
+                    active ? (session.Watching ?
                     "退出游戏后自动恢复。10 分钟内未检测到游戏也会恢复。":"使用完毕后点「恢复原显示设置」。")+
                     "可最小化此窗口，关闭窗口也会恢复。" :
                     disabled ? "该设备已禁用。仅在你点击恢复时重新启用。":
@@ -208,11 +209,13 @@ namespace LocalAceSwitch
                     if(restore)
                     {
                         report("正在恢复显示设置…",false);
-                        if(session.Active) await Task.Run(()=>session.Restore());
+                        bool restoringSession=session.Active;
+                        if(restoringSession) await Task.Run(()=>session.Restore());
                         else await Task.Run(()=>MonitorDevice.Set(device.Id,true));
                         reload();
                         describe();
-                        if(mode!=null) report("已恢复原显示设置。",false);
+                        if(mode!=null) report(!restoringSession ? "监视器已启用。" : session.ReEnabled ?
+                            "监视器已重新启用，原显示设置已恢复。" : "原显示设置已恢复。",false);
                         return;
                     }
                     if(game)
@@ -255,7 +258,9 @@ namespace LocalAceSwitch
                         catch(Exception retry) { report(retry.Message+" 请重试恢复。",true); return; }
                     }
                     if(!session.Active) { reload(); describe(); }
-                    report(e.Message,true);
+                    var prefix=session.Active && session.ReEnabled ? "监视器已重新启用。" :
+                        session.MonitorPending ? "尚未确认监视器已重新启用。" : "";
+                    report(prefix+e.Message,true);
                 }
                 finally { working=false; render(); }
             };
@@ -279,7 +284,8 @@ namespace LocalAceSwitch
                 try { session.Restore(); }
                 catch(Exception e)
                 {
-                    args.Cancel=MessageBox.Show(dialog,e.Message+"\n请核对设备管理器中的监视器、显示分辨率和缩放设置。仍要关闭窗口吗？",
+                    args.Cancel=MessageBox.Show(dialog,(session.ReEnabled ? "监视器已重新启用。" : "")+e.Message+
+                        (session.MonitorPending ? "\n请核对设备管理器中的监视器、分辨率和缩放。" : "\n请核对显示分辨率和缩放。")+"仍要关闭窗口吗？",
                         "无法确认恢复",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes;
                     render();
                 }

@@ -70,10 +70,18 @@ namespace LocalAceSwitch
             calls.Clear();
             s.Begin("first",apply,()=>{if(failUndo) throw new InvalidOperationException();undo();});
             try { s.Restore(); throw new Exception("ignored pending rollback"); }
-            catch(InvalidOperationException) { Expect(s.Active); }
+            catch(InvalidOperationException) { Expect(s.Active && s.ReEnabled && !s.MonitorPending); }
             failUndo=false;
             s.Restore();
             Expect(!s.Active && String.Join(" ",calls)=="screen disable restore reset");
+            s.Begin("first",apply,undo);
+            Expect(!s.ReEnabled && s.MonitorPending);
+            restoreFailure=true;
+            try { s.Restore(); throw new Exception("ignored disabled device"); }
+            catch(InvalidOperationException) { Expect(!s.ReEnabled && s.MonitorPending); }
+            restoreFailure=false;
+            s.Restore();
+            Expect(s.ReEnabled && !s.MonitorPending && !s.Active);
             Console.WriteLine("PASS resolution, monitor, cancellation, failed launch, game exit, undo order and retry");
         }
     }

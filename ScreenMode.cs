@@ -21,7 +21,7 @@ namespace LocalAceSwitch
         private readonly Mode original,target;
         private readonly Trial trial;
         internal bool IsTrial { get { return trial!=null; } }
-        private bool pending;
+        private bool pending,trialOpen;
 
         // DEVMODEW. Preserve the driver's returned data. Only the five display
         // fields below are submitted; never move a desktop or change scaling.
@@ -158,22 +158,30 @@ namespace LocalAceSwitch
             if(!Read().Matches(before))
                 throw new InvalidOperationException("当前显示模式发生变化，请刷新后重试。");
         }
-        private void Change(Mode desired)
+        private void ApplyTarget(ref Mode? partial)
         {
-            int result=backend.Change(DeviceName,desired,false);
-            if(result!=0) throw new InvalidOperationException("Windows 未能切换到 "+desired+"（代码 "+result+"）。");
-            if(!WaitFor(desired).Matches(desired))
-                throw new InvalidOperationException("未能确认显示模式已切换到 "+desired+"。");
-        }
-        private Mode WaitFor(Mode desired)
-        {
+            if(IsTrial)
+            {
+                trialOpen=true;
+                trial.Apply();
+            }
+            else
+            {
+                int result=backend.Change(DeviceName,target,false);
+                if(result!=0) throw new InvalidOperationException("Windows 未能切换到 "+target+"（代码 "+result+"）。");
+            }
+            // Roll back a partial driver result only in this same failed Apply
+            // call, and only if it was present continuously from the first read.
             var current=Read();
-            for(int i=1;i<Attempts && !current.Matches(desired);i++)
+            partial=current;
+            for(int i=1;i<Attempts && !current.Matches(target);i++)
             {
                 backend.Wait();
                 current=Read();
+                if(partial.HasValue && !current.Matches(partial.Value)) partial=null;
             }
-            return current;
+            if(!current.Matches(target))
+                throw new InvalidOperationException("未能确认显示模式已切换到 "+target+"。");
         }
         internal void Apply()
         {
@@ -191,59 +199,115 @@ namespace LocalAceSwitch
                 }
                 else Test(target,original);
                 pending=true;
-                try
-                {
-                    if(IsTrial)
-                    {
-                        trial.Apply();
-                        if(!WaitFor(target).Matches(target))
-                            throw new InvalidOperationException("驱动未能切换到 "+Description+"。");
-                    }
-                    else Change(target);
-                }
+                Mode? partial=null;
+                try { ApplyTarget(ref partial); }
                 catch(Exception e)
                 {
-                    try { Restore(); }
+                    try { RestorePending(partial); }
                     catch(Exception recovery) { throw new InvalidOperationException(e.Message+" "+recovery.Message,e); }
                     throw;
                 }
             }
         }
-        internal void Restore()
+        private Mode RecoveryRead()
         {
-            lock(Gate)
+            var current=Read();
+            // Re-enabling a monitor can rebuild the desktop path during the
+            // settings query. Never accept the result for a different source.
+            CheckRoute();
+            return current;
+        }
+        private void Recover(Mode? partial)
+        {
+            // One bounded poll budget for path discovery, preflight and final
+            // verification. Require two consecutive samples on the exact path.
+            Mode? previous=null;
+            bool verifyOnly=false;
+            InvalidOperationException issue=null;
+            for(int i=0;i<Attempts;i++)
             {
-                if(!pending) return;
+                if(i!=0) backend.Wait();
+                Mode now;
+                try { now=RecoveryRead(); }
+                catch(InvalidOperationException e)
+                {
+                    issue=e;
+                    previous=partial=null;
+                    continue;
+                }
+                if(partial.HasValue && !now.Matches(partial.Value)) partial=null;
+                if(!previous.HasValue || !previous.Value.Matches(now))
+                {
+                    previous=now;
+                    continue;
+                }
+                if(!trialOpen && now.Matches(original)) return;
+                if(!now.Matches(original) && !now.Matches(target) && !partial.HasValue)
+                {
+                    issue=new InvalidOperationException("检测到其他显示模式 "+now+"，已保留当前设置。");
+                    continue;
+                }
+                // Leave room to verify the result. No repeated write on timeout.
+                if(verifyOnly || i>=Attempts-2) continue;
+                previous=null;
+                if(trialOpen)
+                {
+                    // Revert a trial once, even when Windows already shows the
+                    // original mode. A failed revert is retained for manual retry.
+                    trial.Restore();
+                    trialOpen=false;
+                    partial=null;
+                    continue;
+                }
                 try
                 {
-                    // After the PnP device is enabled the active CCD path can lag.
-                    Mode now;
-                    for(int i=0;;i++)
+                    if(!backend.Supported(DeviceName).Any(x=>x.Matches(original)))
                     {
-                        try { now=Read(); break; }
-                        catch(InvalidOperationException) { if(i>=Attempts-1) throw; backend.Wait(); }
+                        issue=new InvalidOperationException("屏幕暂未提供原显示模式。");
+                        continue;
                     }
-                    if(IsTrial)
+                    if(!RecoveryRead().Matches(now)) { partial=null; continue; }
+                    int test=backend.Change(DeviceName,original,true);
+                    // The OS can restore the desktop during CDS_TEST. Start
+                    // sampling again rather than treating that as a failure or
+                    // writing based on a stale mode or device mapping.
+                    if(!RecoveryRead().Matches(now)) { partial=null; continue; }
+                    if(test!=0)
                     {
-                        // End the driver's temporary trial even if the OS has
-                        // already returned to the previous desktop dimensions.
-                        trial.Restore();
-                        now=WaitFor(original);
+                        // A rejected preflight is never retried as a write.
+                        // Allow Windows to finish on its own or wait for retry.
+                        verifyOnly=true;
+                        issue=new InvalidOperationException("Windows 未通过 "+original+" 的显示模式检查。");
+                        continue;
                     }
-                    // A successful driver revert can leave Windows in a
-                    // different mode. Only request the exact saved mode.
-                    if(!now.Matches(original))
-                    {
-                        Test(original,now);
-                        Change(original);
-                    }
-                    pending=false;
                 }
-                catch(Exception e)
+                catch(InvalidOperationException e)
                 {
-                    throw new InvalidOperationException("未确认恢复 "+original+"，请重试或在 Windows 显示设置中恢复。"+e.Message,e);
+                    issue=e;
+                    partial=null;
+                    continue;
                 }
+                verifyOnly=true;
+                int result=backend.Change(DeviceName,original,false);
+                issue=result==0 ? null : new InvalidOperationException("Windows 未能恢复原显示模式（代码 "+result+"）。");
             }
+            throw issue??new InvalidOperationException("显示模式尚未稳定。");
+        }
+        private void RestorePending(Mode? partial)
+        {
+            try
+            {
+                Recover(partial);
+                pending=false;
+            }
+            catch(Exception e)
+            {
+                throw new InvalidOperationException("未确认恢复 "+original+"，请重试或在 Windows 显示设置中恢复。"+e.Message,e);
+            }
+        }
+        internal void Restore()
+        {
+            lock(Gate) if(pending) RestorePending(null);
         }
 
         private sealed class Windows : Backend

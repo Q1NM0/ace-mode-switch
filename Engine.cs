@@ -443,7 +443,7 @@ namespace LocalAceSwitch
         }
         internal string ReportWithStatus(string status)
         {
-            return "ACE 模式切换 4.20　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
+            return "ACE 模式切换 4.21　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
                 "\r\n状态　" + status + "\r\n本次开机\r\nACE 预启动驱动　" + Driver +
                 "\r\nACE 托盘　" + Tray + "\r\n内存完整性　" + Integrity +
                 "\r\nACE 安装检查　" + Duplicates.Summary +

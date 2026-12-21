@@ -13,6 +13,8 @@ namespace LocalAceSwitch
         private bool seen;
         private int missing;
         internal bool Active { get { return owned!=null || undoDisplay!=null; } }
+        internal bool MonitorPending { get { return owned!=null; } }
+        internal bool ReEnabled { get; private set; }
         internal bool Watching { get; private set; }
 
         internal DisplayLaunch(Func<string,bool,bool> change) { set=change; }
@@ -20,6 +22,7 @@ namespace LocalAceSwitch
         {
             if(Active || String.IsNullOrEmpty(device)) throw new InvalidOperationException("请先恢复当前监视器。");
             if((apply==null)!=(undo==null)) throw new ArgumentException("需要配对的显示设置与恢复操作。");
+            ReEnabled=false;
             undoDisplay=undo;
             try
             {
@@ -57,6 +60,7 @@ namespace LocalAceSwitch
             {
                 set(owned,true);
                 owned=null;
+                ReEnabled=true;
             }
             if(undoDisplay!=null)
             {

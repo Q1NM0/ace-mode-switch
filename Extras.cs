@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{1733D45C-6E27-4325-8088-65B0067DDC4D}";
+        private const string ProductId = "{C0DEED60-6794-4432-8BDC-474362C22721}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -536,7 +536,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.20　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.21　·　升级时可分别选择程序和数据的位置。",items,null);
             items.Children.Add(Line("默认不在后台常驻",Ink,true));
             Note(items,"点 × 或「退出工具」会完全退出，已保存的模式继续生效。最小化会留在任务栏。",false);
             var hide = Command("本次收至托盘",delegate { action = "tray"; panel.Close(); });

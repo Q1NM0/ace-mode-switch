@@ -34,10 +34,25 @@ internal static class CheckInstalledUI
         } while (timer.ElapsedMilliseconds < 15000);
         throw new TimeoutException("UI read timeout");
     }
+    private static void VerifyFooter(Window window)
+    {
+        window.UpdateLayout();
+        foreach(string key in new[]{"QuickSwitch","Apply","Restart","DiagnoseNow"})
+        {
+            var button=(Button)window.FindName(key);
+            if(button==null || !button.IsVisible) continue;
+            var panel=(FrameworkElement)button.Parent;
+            var slot=System.Windows.Controls.Primitives.LayoutInformation.GetLayoutSlot(panel);
+            var bottom=button.TranslatePoint(new Point(0,button.ActualHeight),panel).Y;
+            Require(bottom<=slot.Height+0.1 && button.ActualHeight>=button.MinHeight-0.1,
+                key+" clipped by footer: "+bottom+" / "+slot.Height);
+        }
+    }
     private static void Capture(Window window, string path, double scale)
     {
         Pump();
         window.UpdateLayout();
+        VerifyFooter(window);
         var visual = (FrameworkElement)window.Content;
         var bmp = new RenderTargetBitmap((int)Math.Ceiling(visual.ActualWidth * scale), (int)Math.Ceiling(visual.ActualHeight * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
         var canvas = new DrawingVisual();
@@ -573,6 +588,12 @@ internal static class CheckInstalledUI
                     !((FrameworkElement)window.FindName("Modes")).IsVisible &&
                     (string)quick.Content==(daily.IsChecked==true?"切换到 ACE 模式":"切换到日常模式"),"One correct next action");
                 Capture(window,prefix+"-home",1);
+                type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{true});
+                Require(!quick.IsEnabled,"Cannot switch mode while the display dialog is open");
+                Capture(window,prefix+"-busy",1);
+                type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
+                Require(quick.IsEnabled,"Switch did not return after the display dialog");
+                Capture(window,prefix+"-home150",1.5);
                 ToggleDetails(window,true);
                 Require(((FrameworkElement)window.FindName("Modes")).IsVisible,"Switch options unavailable in details");
                 ToggleDetails(window,false);

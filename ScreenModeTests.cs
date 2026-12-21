@@ -25,10 +25,16 @@ namespace LocalAceSwitch
             internal int TrialProbes;
             internal Display.Trial Custom;
             internal Action<Fake> OnWait;
+            internal Action<Fake> OnRead;
             internal Func<Fake,ModeValue,bool,int> OnChange;
             internal override string[] Links(string id) { return StringComparer.OrdinalIgnoreCase.Equals(Id,id) ? Paths : new string[0]; }
             internal override Route[] Active() { return Map; }
-            internal override ModeValue Current(string name) { Require(name==Name,"current screen");return Now; }
+            internal override ModeValue Current(string name)
+            {
+                Require(name==Name,"current screen");
+                if(OnRead!=null) OnRead(this);
+                return Now;
+            }
             internal override ModeValue[] Supported(string name) { Require(name==Name,"enumerated screen");return Modes.ToArray(); }
             internal override Display.Trial ProbeTrial(string name,int hz)
             {
@@ -123,7 +129,8 @@ namespace LocalAceSwitch
         }
         private static void Trial()
         {
-            foreach(var reason in new[]{"unsupported","switch","late","wrong rate","wrong size","exception","restore","clone","already reset","incomplete"})
+            foreach(var reason in new[]{"unsupported","switch","late","wrong rate","wrong size","exception","restore","clone","already reset","incomplete",
+                "user change","rebuild","path lost","different after revert","auto-restore"})
             {
                 var f=new Fake();
                 f.Modes.RemoveAll(x=>x.X==1568);
@@ -144,7 +151,9 @@ namespace LocalAceSwitch
                     Restore=delegate {
                         restored++;
                         if(reason=="restore" && restored==1) throw new InvalidOperationException("撤销失败");
-                        if(reason=="incomplete") return;
+                        if(reason=="incomplete" || reason=="auto-restore") return;
+                        if(reason=="rebuild" || reason=="path lost") f.Paths=new string[0];
+                        if(reason=="different after revert") { f.Now=Value(120);return; }
                         f.Now=saved;
                     }
                 };
@@ -163,6 +172,23 @@ namespace LocalAceSwitch
                     mode.Apply(); mode.VerifyApplied();
                     if(reason=="already reset") f.Now=saved;
                     if(reason=="restore") Refused(mode.Restore);
+                    if(reason=="user change")
+                    {
+                        f.Now=Value(120);
+                        Refused(mode.Restore);
+                        Require(restored==0 && f.Now.Matches(Value(120)),"do not undo a trial over a later edit");
+                        f.Now=Value();
+                    }
+                    if(reason=="rebuild") f.OnWait=x=>{if(x.Waits==4) x.Paths=new[]{"link2"};};
+                    if(reason=="path lost" || reason=="different after revert")
+                    {
+                        Refused(mode.Restore);
+                        Require(restored==1 && f.Writes.Count==0,"no overwrite after trial has ended");
+                        f.Paths=new[]{"link2"};
+                        f.Now=saved;
+                    }
+                    if(reason=="auto-restore")
+                        f.OnChange=(x,m,test)=>{Require(test,"auto-restored trial");x.Now=saved;return 0;};
                     if(reason=="clone")
                     {
                         f.Map[0].Name=Name;
@@ -184,7 +210,7 @@ namespace LocalAceSwitch
         }
         private static void Recheck()
         {
-            foreach(var reason in new[]{"remap","replaced","mode","removed","test","race","clone"})
+            foreach(var reason in new[]{"remap","replaced","mode","removed","test","race","clone","changed during test"})
             {
                 var f=new Fake();
                 var mode=f.Probe();
@@ -195,6 +221,7 @@ namespace LocalAceSwitch
                 if(reason=="clone") f.Map[0].Name=Name;
                 if(reason=="test") f.OnChange=(x,m,t)=>m.X==1568 ? -2 : 0;
                 if(reason=="race") f.OnChange=(x,m,t)=>{if(t && m.X==1568) x.Map[0].Name=Name;return 0;};
+                if(reason=="changed during test") f.OnChange=(x,m,t)=>{if(t && m.X==1568) x.Now=m;return 0;};
                 Refused(mode.Apply);
                 mode.Restore();
                 Require(f.Writes.Count==0,reason);
@@ -211,9 +238,113 @@ namespace LocalAceSwitch
             Refused(session.Restore);
             Require(verify.Writes.Count==1 && verify.Waits<40,"no rollback onto clone");
             verify.Map[0].Name=@"\\.\DISPLAY1";
+            Refused(session.Restore);
+            Require(verify.Writes.Count==1 && verify.Now.Matches(Value(120)),"preserve external Hz change after clone gone");
+            verify.Now=Value();
             session.Restore();
             Require(verify.Writes.Count==2,"retry after topology restored");
             Console.WriteLine("PASS preflight, changing capabilities, late clone, stale path and external mode verification (mock)");
+        }
+        private static void AutoRestore()
+        {
+            var original=Value(720,1920);
+            var f=new Fake {Now=original};
+            f.Modes.Add(original);
+            f.Modes.Add(Value(720));
+            var session=f.Probe();
+            session.Apply();
+            f.OnChange=(x,m,test)=>{
+                Require(test && m.Matches(original),"no write after Windows auto-restore");
+                x.Now=original;
+                return 0;
+            };
+            session.Restore();
+            Require(f.Now.Matches(original) && f.Writes.Count==1 && f.Tests==3,"auto-restore during CDS_TEST");
+            Console.WriteLine("PASS Windows auto-restores 1920 x 1080 at 720 Hz during CDS_TEST without a second write (mock)");
+        }
+        private static void RestoreRaces()
+        {
+            foreach(var scenario in new[]{"failed test but restored","transition","path to original","path to target","path after write",
+                "temporary original","transient mode","temporary capabilities","error but restored"})
+            {
+                var f=new Fake();
+                var original=f.Now;
+                var mode=f.Probe();
+                mode.Apply();
+                int tests=0;
+                if(scenario=="temporary original") f.Now=original;
+                if(scenario=="transient mode") f.Now=Value(60,1280,720);
+                if(scenario=="temporary capabilities") f.Modes.RemoveAll(x=>x.Matches(original));
+                f.OnChange=(x,m,test)=>{
+                    Require(m.Matches(original),"restore only saved mode");
+                    if(test)
+                    {
+                        tests++;
+                        if(scenario=="failed test but restored") { x.Now=original;return -2; }
+                        if(scenario=="transition") x.Now=Value(60,1280,720);
+                        if((scenario=="path to original" || scenario=="path to target") && tests==1) x.Paths=new string[0];
+                    }
+                    else
+                    {
+                        x.Now=m;
+                        if(scenario=="path after write") x.Paths=new string[0];
+                        if(scenario=="error but restored") return -2;
+                    }
+                    return 0;
+                };
+                f.OnWait=x=>{
+                    if(scenario=="temporary original" && x.Waits==1) x.Now=Value(120);
+                    if(x.Waits!=4) return;
+                    x.Paths=new[]{"link2"};
+                    if(scenario=="temporary capabilities") x.Modes.Add(original);
+                    if(scenario=="transition" || scenario=="path to original" ||
+                        scenario=="transient mode" || scenario=="temporary original") x.Now=original;
+                };
+                mode.Restore(); mode.Restore();
+                bool needed=scenario=="path to target" || scenario=="path after write" ||
+                    scenario=="temporary capabilities" || scenario=="error but restored";
+                Require(f.Now.Matches(original) && f.Writes.Count==(needed ? 2 : 1) && f.Waits<=15,scenario);
+                if(scenario=="path to target") Require(tests==2,"fresh test after route rebuilt");
+                if(scenario=="temporary original") Require(f.Waits>=5,"one original reading cannot confirm restoration");
+            }
+            Console.WriteLine("PASS transient refresh, path loss, capabilities and stable readback within one bounded restore (mock)");
+        }
+        private static void RefuseStaleRestore()
+        {
+            foreach(var reason in new[]{"unplug","mirror","replacement","remap","changed","failed test","changed while reading","unstable"})
+            {
+                var f=new Fake();
+                var saved=f.Now;
+                var mode=f.Probe();
+                mode.Apply();
+                f.OnChange=(x,m,test)=>{
+                    Require(test,"must not write after failed preflight");
+                    if(reason=="unplug") x.Paths=new string[0];
+                    if(reason=="mirror") x.Map[0].Name=Name;
+                    if(reason=="replacement") x.Paths[0]=x.Map[1].Path="new";
+                    if(reason=="remap") x.Map[1].Name=@"\\.\DISPLAY3";
+                    if(reason=="changed") x.Now=Value(120);
+                    if(reason=="changed while reading") x.OnRead=y=>y.Map[0].Name=Name;
+                    if(reason=="unstable")
+                    {
+                        x.Now=Value(60);
+                        x.OnWait=y=>y.Now=y.Waits%2==0 ? saved : Value(60);
+                    }
+                    return reason=="failed test" ? -1 : 0;
+                };
+                Refused(mode.Restore);
+                Require(f.Writes.Count==1 && f.Waits<=15,reason);
+                f.OnWait=f.OnRead=null;
+                f.OnChange=null;
+                f.Map[0].Name=@"\\.\DISPLAY1";
+                f.Map[1].Name=Name;
+                f.Paths=new[]{"link2"};
+                f.Map[1].Path="link2";
+                f.Now=Value();
+                mode.Restore();
+                Require(f.Writes.Count==2 && f.Now.Matches(saved),"successful manual retry "+reason);
+            }
+            Console.WriteLine("PASS no blind write after user edit, remap, clone, unstable result or failed test; clean retry (mock)");
         }
         private static void Recovery()
         {
@@ -224,7 +355,7 @@ namespace LocalAceSwitch
             mode.Apply();
             slow.Paths=new string[0];
             mode.Restore();
-            Require(slow.Waits==5 && slow.Writes.Count==2,"wait for display and re-enabled PnP path");
+            Require(slow.Waits>5 && slow.Waits<=17 && slow.Writes.Count==2,"wait for stable re-enabled PnP path");
             foreach(var reason in new[]{"error","wrong","silent","rejected","retry"})
             {
                 var f=new Fake();
@@ -271,6 +402,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
+                AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }
