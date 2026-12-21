@@ -121,10 +121,22 @@ namespace LocalAceSwitch
             daily.Checked += delegate { Select(Mode.Daily); };
             china.Checked += delegate { Select(Mode.Ace); };
             apply.Click += async delegate { await ApplySelected(); };
+            Get<Button>("QuickSwitch").Click += async delegate {
+                if (busy || !AtRest) return;
+                var other = selected==Mode.Daily ? china : daily;
+                other.IsChecked = true;
+                if (CanApply || CanAssist) await ApplySelected();
+            };
+            Get<Button>("DiagnoseNow").Click += async delegate { await Diagnose(); };
+            Get<Button>("More").Click += delegate { ToggleTools(); };
+            Get<Border>("ToolRow").AddHandler(Button.ClickEvent,new RoutedEventHandler(delegate {
+                if (ToolsOpen) ToggleTools();
+            }),true);
             refresh.Click += async delegate { if (!busy) await RefreshView(); };
             copy.Click += delegate { CopyReport(); };
             restore.Click += async delegate { await Maintenance(); };
             Get<Button>("Games").Click += async delegate { await Games(); };
+            Get<Button>("Stretch").Click += async delegate { await ShowStretch(); };
             Get<Button>("History").Click += delegate { if (!busy) History(); };
             Get<Button>("Updates").Click += delegate { ShowUpdates(); };
             Get<Button>("ExitTool").Click += delegate { Window.Close(); };
@@ -136,6 +148,7 @@ namespace LocalAceSwitch
             Window.PreviewKeyDown += async delegate(object sender, KeyEventArgs e)
             {
                 if (busy) return;
+                if (e.Key==Key.Escape && ToolsOpen) { e.Handled=true; ToggleTools(); Get<Button>("More").Focus(); }
                 if (e.Key == Key.F5) { e.Handled = true; await RefreshView(); }
                 if (e.Key == Key.C && Keyboard.Modifiers == ModifierKeys.Control)
                 { e.Handled = true; CopyReport(); }
@@ -156,6 +169,67 @@ namespace LocalAceSwitch
         {
             return Theme.ColorOf(html);
         }
+        private bool ToolsOpen { get { return Get<Border>("ToolRow").Visibility==Visibility.Visible; } }
+        private bool AtRest
+        {
+            get { return state!=null && selected.HasValue && selected==state.Saved && Current!=null &&
+                Current.Issues.Count==0 && Current.Edits.Count==0 && !state.LegacyDaily &&
+                !CanRestart && !state.Waiting && state.Audit==null && diagnostic!=null && !diagnostic.Warning &&
+                Get<TextBlock>("Discovery").Visibility!=Visibility.Visible; }
+        }
+        private void ToggleTools()
+        {
+            bool open=!ToolsOpen;
+            Get<Border>("ToolRow").Visibility=open ? Visibility.Visible : Visibility.Collapsed;
+            Get<System.Windows.Shapes.Path>("MoreArrow").RenderTransform=new RotateTransform(open ? 180 : 0);
+            if(open) Get<ScrollViewer>("BodyScroll").ScrollToTop();
+            SizeHome();
+        }
+        private double preferredHeight=302;
+        private void SizeHome()
+        {
+            if(Window.WindowState!=WindowState.Normal || Get<Border>("DetailsBody").Visibility==Visibility.Visible) return;
+            var area=SystemParameters.WorkArea;
+            double target=Math.Min(area.Height, (AtRest ? 302 : 465)+(ToolsOpen ? 48 : 0));
+            // Respect manual window sizing. Content stays scrollable on small screens.
+            if(Math.Abs(Window.Height-preferredHeight)<1)
+            {
+                Window.Height=target;
+                if(area.Contains(new Point(Window.Left,Window.Top)) && Window.Top+target>area.Bottom)
+                    Window.Top=Math.Max(area.Top,area.Bottom-target);
+            }
+            preferredHeight=target;
+        }
+        private void PresentHome()
+        {
+            bool quiet=AtRest;
+            bool expanded=Get<Border>("DetailsBody").Visibility==Visibility.Visible;
+            bool warning=state==null || (diagnostic!=null && diagnostic.Warning) ||
+                (Current!=null && Current.Issues.Count>0 && !CanAssist);
+            bool ace=state!=null && state.Saved==Mode.Ace;
+            Get<FrameworkElement>("Modes").Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
+            bool pending=Current!=null && (Current.Issues.Count!=0 || Current.Edits.Count!=0 || state.Waiting);
+            Get<FrameworkElement>("PlanLine").Visibility=pending ? Visibility.Visible : Visibility.Collapsed;
+            Get<FrameworkElement>("Hero").Margin=quiet ? new Thickness(0,32,0,12) : new Thickness(0,19,0,0);
+            var button=Get<Button>("QuickSwitch");
+            button.Visibility=quiet ? Visibility.Visible : Visibility.Collapsed;
+            button.Content=ace ? "切换到日常模式" : "切换到 ACE 模式";
+            button.IsEnabled=quiet && !busy;
+            Get<Button>("DiagnoseNow").Visibility=warning && !CanRestart ? Visibility.Visible : Visibility.Collapsed;
+            Get<Button>("DiagnoseNow").IsEnabled=!busy;
+            if(quiet || CanRestart && !CanApply) apply.Visibility=Visibility.Collapsed;
+            else apply.Visibility=CanApply || CanAssist || exitWait!=null ? Visibility.Visible : Visibility.Collapsed;
+            if (quiet && !busy && String.IsNullOrEmpty(notice)) feedback.Visibility=Visibility.Collapsed;
+            bool attention=state==null || diagnostic.Warning;
+            var emblem=Get<Border>("Emblem");
+            var glyph=Get<System.Windows.Shapes.Path>("ModeGlyph");
+            emblem.Background=ColorOf(attention ? "#FEEDD6" : ace ? "#DBEAFF" : "#D4F1E9");
+            glyph.Stroke=attention ? Alert : ace ? ColorOf("#2475CC") : Accent;
+            glyph.Data=Geometry.Parse(attention ? "M12,2 A10,10 0 1 0 12.01,2 M12,7 V13 M12,17 h0.01" :
+                ace ? "M7,5.5 H17 C21,5.5 22,10 23,17 Q23.5,22 19.7,20 L16,16.5 H8 L4.3,20 Q0.5,22 1,17 C2,10 3,5.5 7,5.5 Z M5,11 H10 M7.5,8.5 V13.5 M15.8,12 h0.7 M18.6,9.6 h0.7" :
+                "M12,6.3 A5.7,5.7 0 1 0 12.01,6.3 M12,1 V3.2 M12,20.8 V23 M1,12 H3.2 M20.8,12 H23 M4.3,4.3 L5.9,5.9 M18.1,18.1 L19.7,19.7 M4.3,19.7 L5.9,18.1 M18.1,5.9 L19.7,4.3");
+            SizeHome();
+        }
         private double foldedHeight, expandedHeight, foldedTop, expandedTop;
         private void ToggleDetails()
         {
@@ -167,6 +241,7 @@ namespace LocalAceSwitch
             System.Windows.Automation.AutomationProperties.SetName(Get<Button>("DetailsToggle"),label);
             Get<System.Windows.Shapes.Path>("DetailsArrow").RenderTransform = new RotateTransform(expand ? 180 : 0);
             var scroll = Get<ScrollViewer>("BodyScroll");
+            if (expand) PresentHome();
             if (expand)
             {
                 expandedHeight = 0;
@@ -183,10 +258,7 @@ namespace LocalAceSwitch
                     Window.Height = expandedHeight;
                 }
                 scroll.UpdateLayout();
-                // Keep the disclosure reachable even when the full list is longer than the screen.
-                double top = Get<Button>("DetailsToggle").TranslatePoint(new Point(),scroll).Y + scroll.VerticalOffset;
-                if (scroll.ScrollableHeight >= top - 6) scroll.ScrollToVerticalOffset(top - 6);
-                else scroll.ScrollToTop();
+                scroll.ScrollToTop();
             }
             else
             {
@@ -197,6 +269,7 @@ namespace LocalAceSwitch
                     if (Math.Abs(Window.Top-expandedTop)<1) Window.Top = foldedTop;
                 }
                 scroll.ScrollToTop();
+                PresentHome();
             }
         }
 
@@ -212,6 +285,7 @@ namespace LocalAceSwitch
             daily.IsEnabled = china.IsEnabled = copy.IsEnabled = ready;
             inspect.IsEnabled = !busy;
             Get<Button>("Backups").IsEnabled = !busy;
+            Get<Button>("Stretch").IsEnabled = !busy;
             restore.IsEnabled = ready;
             Get<Button>("Games").IsEnabled = Get<Button>("History").IsEnabled = ready;
             Get<Button>("Updates").IsEnabled = !busy;
@@ -219,9 +293,9 @@ namespace LocalAceSwitch
             refresh.IsEnabled = !busy;
             apply.IsEnabled = ready && (CanApply || CanAssist);
             restart.IsEnabled = ready && CanRestart;
-            bool restartOnly = CanRestart && !CanApply;
             restart.Visibility = CanRestart ? Visibility.Visible : Visibility.Collapsed;
-            apply.Visibility = restartOnly ? Visibility.Collapsed : Visibility.Visible;
+            Get<Button>("More").IsEnabled=!busy;
+            PresentHome();
             restart.ToolTip = CanRestart ? "再次确认后重启电脑" : (state != null && state.Saved == selected ? "没有需要重启的更改" : "请先应用所选模式，或选回已保存的模式。");
         }
 
@@ -229,6 +303,7 @@ namespace LocalAceSwitch
         {
             feedback.Foreground = warn ? Alert : Muted;
             feedback.Text = message;
+            feedback.Visibility=String.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void Select(Mode mode)
@@ -416,6 +491,7 @@ namespace LocalAceSwitch
                 SetMessage("无需手动退出 ACE 托盘。" + (state.HasBackup ? "原备份会保留。" : "应用前会自动备份。"), false);
             }
             if (!String.IsNullOrEmpty(notice)) SetMessage(notice, false);
+            PresentHome();
         }
 
         private async Task RefreshView(string result = null)

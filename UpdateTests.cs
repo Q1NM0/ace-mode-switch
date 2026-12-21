@@ -112,10 +112,10 @@ namespace LocalAceSwitch
             var patch = UpdateFeed.Verify(Sign(key,Fields("4.1.10","新")),publicKey);
             Require(patch.IsNewer(new Version(4,1,9,999)) && !patch.IsNewer(new Version(4,2,0)),
                 "Patch numbers must be compared numerically");
-            var release = UpdateFeed.Verify(Sign(key,Fields("4.18.0","升级")),publicKey);
-            Require(release.FileName == "ACE-Mode-Switch-4.18.0-x64.msi" && release.IsNewer(new Version(4,17,0,0)) &&
-                !release.IsNewer(new Version(4,18,0,0)) && !release.IsNewer(new Version(4,19,0,0)),
-                "Offer 4.18 to the previous client only, not to installed or newer clients");
+            var release = UpdateFeed.Verify(Sign(key,Fields("4.19.0","升级")),publicKey);
+            Require(release.FileName == "ACE-Mode-Switch-4.19.0-x64.msi" && release.IsNewer(new Version(4,18,0,0)) &&
+                !release.IsNewer(new Version(4,19,0,0)) && !release.IsNewer(new Version(4,20,0,0)),
+                "Offer 4.19 to the previous client only, not to installed or newer clients");
             var upper = Fields("255.255.65535",new string('测',400));
             upper[3] = MaxSize.ToString(CultureInfo.InvariantCulture);
             var max = UpdateFeed.Verify(Sign(key,upper),publicKey);

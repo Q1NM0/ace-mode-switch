@@ -144,8 +144,7 @@ namespace LocalAceSwitch
 
         private static bool FormsClient(ExitTarget target)
         {
-            return target.Special && target.Tray && !target.Game && !target.Shared && target.Adapter==null &&
-                String.Equals(System.IO.Path.GetFileName(target.Path),"launcher_main.exe",StringComparison.OrdinalIgnoreCase);
+            return target.Protocol==TrayProtocol.WinForms && DedicatedLaunchers.Current(target);
         }
 
         private static bool MenuWindow(IntPtr hwnd,ExitTarget target)
@@ -193,7 +192,7 @@ namespace LocalAceSwitch
             if (!Icon(hwnd,target.Icon,out box) || GetWindowThreadProcessId(hwnd,out owner)==0 ||
                 owner!=target.Pid || Protocol(ClassName(hwnd))!=target.Protocol) return false;
             if (target.Protocol==TrayProtocol.WinForms && (!FormsClient(target) || target.Icon==0)) return false;
-            if (target.Special && (target.Shared || target.OnlineOnly || target.Adapter!=null ||
+            if (target.Special && (!DedicatedLaunchers.Current(target) ||
                 (target.Protocol!=TrayProtocol.WinForms && target.Protocol!=TrayProtocol.Qt))) return false;
             // Only the selected client may bring its own popup or confirmation to the front.
             AllowSetForegroundWindow(target.Pid);

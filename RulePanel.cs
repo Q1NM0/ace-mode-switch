@@ -14,9 +14,9 @@ namespace LocalAceSwitch
     internal sealed partial class ModeWindow
     {
         private CancellationTokenSource automaticRules;
-        private readonly CancellationTokenSource[] checkingRules=new CancellationTokenSource[2];
-        private string ruleStatus,launcherStatus;
-        private bool ruleWarning,launcherWarning,refreshQueued,manualRules;
+        private readonly CancellationTokenSource[] checkingRules=new CancellationTokenSource[3];
+        private string ruleStatus,launcherStatus,profileStatus;
+        private bool ruleWarning,launcherWarning,profileWarning,refreshQueued,manualRules;
         private Action notifyRules;
 
         private void LoadRuleStatus()
@@ -26,6 +26,8 @@ namespace LocalAceSwitch
             ruleWarning=ruleStatus!=null;
             launcherStatus=RuleClient.LauncherWarning;
             launcherWarning=launcherStatus!=null;
+            profileStatus=RuleClient.ProfileWarning;
+            profileWarning=profileStatus!=null;
         }
 
         private static string RuleError(Exception e)
@@ -36,9 +38,10 @@ namespace LocalAceSwitch
             return "无法读取、校验或保存规则，已保留当前版本。请核对文件和数据目录。";
         }
 
-        private void RuleResult(bool launcher,string message,bool warning)
+        private void RuleResult(RuleChannel channel,string message,bool warning)
         {
-            if (launcher) { launcherStatus=message; launcherWarning=warning; }
+            if (channel==RuleChannel.Profiles) { profileStatus=message; profileWarning=warning; }
+            else if (channel==RuleChannel.Launchers) { launcherStatus=message; launcherWarning=warning; }
             else { ruleStatus=message; ruleWarning=warning; }
             if (notifyRules!=null) notifyRules();
         }
@@ -57,30 +60,31 @@ namespace LocalAceSwitch
             finally { refreshQueued=false; }
         }
 
-        private static Task<bool> FetchRuleSet(bool launcher,string file,CancellationToken token,IProgress<int> retry)
+        private static Task<bool> FetchRuleSet(RuleChannel channel,string file,CancellationToken token,IProgress<int> retry)
         {
-            return Task.Run(()=>launcher ? RuleClient.UpdateLaunchers(file,token,retry) : RuleClient.Update(file,token,retry));
+            return Task.Run(()=>channel==RuleChannel.Profiles ? RuleClient.UpdateProfiles(file,token,retry) :
+                channel==RuleChannel.Launchers ? RuleClient.UpdateLaunchers(file,token,retry) : RuleClient.Update(file,token,retry));
         }
 
-        private async Task CheckRuleChannel(bool launcher,CancellationToken cancel)
+        private async Task CheckRuleChannel(RuleChannel channel,CancellationToken cancel)
         {
-            int slot=launcher ? 1 : 0;
+            int slot=(int)channel;
             using (var stop=CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
                 checkingRules[slot]=stop;
                 if (notifyRules!=null) notifyRules();
                 try
                 {
-                    bool changed=await FetchRuleSet(launcher,null,stop.Token,null);
+                    bool changed=await FetchRuleSet(channel,null,stop.Token,null);
                     if (!closed && !stop.IsCancellationRequested)
                     {
-                        RuleResult(launcher,(changed ? "已自动更新" : "已是最新") + "　·　" + DateTime.Now.ToString("MM-dd HH:mm"),false);
-                        if (changed && !launcher) RefreshAfterRules();
+                        RuleResult(channel,(changed ? "已自动更新" : "已是最新") + "　·　" + DateTime.Now.ToString("MM-dd HH:mm"),false);
+                        if (changed && channel==RuleChannel.Discovery) RefreshAfterRules();
                     }
                 }
                 catch (Exception e)
                 {
-                    if (!closed && !stop.IsCancellationRequested) RuleResult(launcher,RuleError(e),true);
+                    if (!closed && !stop.IsCancellationRequested) RuleResult(channel,RuleError(e),true);
                 }
                 finally
                 {
@@ -98,7 +102,8 @@ namespace LocalAceSwitch
                 automaticRules=stop;
                 try
                 {
-                    await Task.WhenAll(CheckRuleChannel(false,stop.Token),CheckRuleChannel(true,stop.Token));
+                    await Task.WhenAll(CheckRuleChannel(RuleChannel.Discovery,stop.Token),
+                        CheckRuleChannel(RuleChannel.Launchers,stop.Token),CheckRuleChannel(RuleChannel.Profiles,stop.Token));
                 }
                 finally
                 {
@@ -110,67 +115,73 @@ namespace LocalAceSwitch
 
         private void AddRulePanel(Window panel,StackPanel content)
         {
-            AddRuleCard(panel,content,false);
-            AddRuleCard(panel,content,true);
+            foreach (RuleChannel channel in Enum.GetValues(typeof(RuleChannel))) AddRuleCard(panel,content,channel);
         }
 
-        private void AddRuleCard(Window panel,StackPanel content,bool launcher)
+        private void AddRuleCard(Window panel,StackPanel content,RuleChannel channel)
         {
-            int slot=launcher ? 1 : 0;
-            string caption=launcher ? "启动器适配" : "组件识别规则";
-            string filename=launcher ? "launchers.txt" : "rules.txt";
+            int slot=(int)channel;
+            bool profile=channel==RuleChannel.Profiles,launcher=channel==RuleChannel.Launchers;
+            string caption=profile ? "专用启动器适配" : launcher ? "启动器适配" : "组件识别规则";
+            string filename=profile ? "profiles.txt" : launcher ? "launchers.txt" : "rules.txt";
             var body=new StackPanel();
             var heading = new DockPanel();
             var actions = new WrapPanel();
             var sync=Command("更新规则",delegate {});
-            sync.Name=launcher ? "SyncLaunchers" : "SyncRules";
+            sync.Name=profile ? "SyncProfiles" : launcher ? "SyncLaunchers" : "SyncRules";
             sync.ToolTip="只更新"+caption+"，无需重新安装软件";
             System.Windows.Automation.AutomationProperties.SetName(sync,"更新"+caption);
             var import=Command("导入文件",delegate {});
-            import.Name=launcher ? "ImportLaunchers" : "ImportRules";
+            import.Name=profile ? "ImportProfiles" : launcher ? "ImportLaunchers" : "ImportRules";
             import.ToolTip="选择已下载的 "+filename+"，导入前会验证签名和版本";
             System.Windows.Automation.AutomationProperties.SetName(import,"导入"+caption);
             import.Margin=new Thickness(8,0,0,0);
             actions.Children.Add(sync);
             actions.Children.Add(import);
             var title=Line(caption,Ink,true);
-            title.ToolTip=launcher ? "补充游戏启动器识别和托盘退出菜单。仍需你确认退出。" : "只补充疑似组件提示，不修改启动设置。";
+            title.ToolTip=profile ? "鸣潮、卡拉彼丘与异环国际版的启动器签名、配套文件和退出菜单。" : launcher ? "补充游戏启动器识别和托盘退出菜单。仍需你确认退出。" : "只补充疑似组件提示，不修改启动设置。";
             title.VerticalAlignment=VerticalAlignment.Center;
-            if (panel.Width>=462)
+            var info=new StackPanel();
+            var revision=Line("",Accent);
+            revision.FontSize=12;
+            revision.Margin=new Thickness(0,4,0,0);
+            info.Children.Add(title);
+            info.Children.Add(revision);
+            if (panel.Width>=488)
             {
                 DockPanel.SetDock(actions,Dock.Right);
+                actions.VerticalAlignment=VerticalAlignment.Center;
                 heading.Children.Add(actions);
             }
-            heading.Children.Add(title);
+            heading.Children.Add(info);
             body.Children.Add(heading);
-            if (panel.Width<462)
+            if(panel.Width<488)
             {
-                actions.Margin=new Thickness(0,8,0,0);
+                actions.Margin=new Thickness(0,6,0,0);
                 body.Children.Add(actions);
             }
-            var revision=Line("",Accent);
-            revision.Margin=new Thickness(0,7,0,0);
-            body.Children.Add(revision);
             var detail=Line("",Muted);
-            detail.Margin=new Thickness(0,3,0,0);
+            detail.Margin=new Thickness(0,4,0,0);
             body.Children.Add(detail);
-            var card=new Border {Child=body,CornerRadius=new CornerRadius(9),Padding=new Thickness(14,11,14,12),
-                Background=ColorOf("#F4F7F9"),Margin=new Thickness(0,14,0,0)};
+            var card=new Border {Child=body,BorderBrush=Divider,BorderThickness=new Thickness(0,1,0,0),
+                Padding=new Thickness(0,12,0,0),Margin=new Thickness(0,12,0,0)};
             content.Children.Insert(4+slot,card);
             bool local=InstallLocation.IsInstalled;
             CancellationTokenSource operation=null;
             bool ended=false;
             Action show=delegate {
                 if (ended) return;
-                revision.Text=launcher ? RuleClient.LauncherState : RuleClient.State;
+                revision.Text=profile ? RuleClient.ProfileState : launcher ? RuleClient.LauncherState : RuleClient.State;
                 import.IsEnabled=local && !manualRules;
                 sync.IsEnabled=import.IsEnabled && checkingRules[slot]==null;
                 if (operation!=null) return;
-                detail.Foreground=(launcher ? launcherWarning : ruleWarning) ? Alert : Muted;
-                detail.Text=!local ? "请用已安装的主程序保存规则。" :
-                    checkingRules[slot]!=null ? "正在自动检查规则…" :
-                    (launcher ? launcherStatus ?? "适配启动器和托盘退出菜单，仍需确认退出。" :
-                        ruleStatus ?? "只补充疑似组件提示，不修改服务、驱动或启动设置。");
+                bool warning=profile ? profileWarning : launcher ? launcherWarning : ruleWarning;
+                var note=profile ? profileStatus : launcher ? launcherStatus : ruleStatus;
+                detail.Foreground=warning ? Alert : Muted;
+                detail.Text=!local ? (slot==0 ? "请用已安装的主程序保存规则。" : "") :
+                    checkingRules[slot]!=null ? "正在自动检查规则…" : note;
+                detail.Visibility=String.IsNullOrEmpty(detail.Text) || (local && !warning &&
+                    detail.Text.StartsWith("已是最新",StringComparison.Ordinal)) ? Visibility.Collapsed : Visibility.Visible;
             };
             show();
             notifyRules+=show;
@@ -187,6 +198,7 @@ namespace LocalAceSwitch
                     operation=job;
                     manualRules=true;
                     if (notifyRules!=null) notifyRules();
+                    detail.Visibility=Visibility.Visible;
                     detail.Foreground=Muted;
                     detail.Text=file==null ? "正在下载并验证规则，关闭窗口可取消…" : "正在校验规则文件…";
                     var retry=new Progress<int>(n=>{
@@ -195,18 +207,18 @@ namespace LocalAceSwitch
                     });
                     try
                     {
-                        bool changed=await FetchRuleSet(launcher,file,job.Token,retry);
+                        bool changed=await FetchRuleSet(channel,file,job.Token,retry);
                         if (!closed)
                         {
-                            RuleResult(launcher,(changed ? (file==null ? "已更新" : "已导入") +
-                                (launcher ? "，下次协助退出时生效" : "，关闭窗口后重新扫描") :
-                                "已核对，相同版本无需更新") + "　·　" + DateTime.Now.ToString("HH:mm"),false);
-                            if (changed && !launcher) RefreshAfterRules();
+                            RuleResult(channel,(changed ? (file==null ? "已更新" : "已导入") +
+                                (channel!=RuleChannel.Discovery ? "，下次协助退出时生效" : "，关闭窗口后重新扫描") :
+                                "已核对，当前为最新版") + "　·　" + DateTime.Now.ToString("HH:mm"),false);
+                            if (changed && channel==RuleChannel.Discovery) RefreshAfterRules();
                         }
                     }
                     catch (Exception error)
                     {
-                        if (!closed && !ended && !job.IsCancellationRequested) RuleResult(launcher,RuleError(error),true);
+                        if (!closed && !ended && !job.IsCancellationRequested) RuleResult(channel,RuleError(error),true);
                     }
                     finally { operation=null; manualRules=false; if (notifyRules!=null) notifyRules(); }
                 }

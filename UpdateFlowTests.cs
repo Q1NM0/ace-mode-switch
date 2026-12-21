@@ -105,6 +105,8 @@ internal static class UpdateFlowTests
         string revision="R"+File.ReadAllLines(signedFile)[1];
         string launcherFile=Path.Combine(Path.GetDirectoryName(signedFile),"launchers.txt");
         string launcherRevision="L"+File.ReadAllLines(launcherFile)[1];
+        string profileFile=Path.Combine(Path.GetDirectoryName(signedFile),"profiles.txt");
+        string profileRevision="P"+File.ReadAllLines(profileFile)[1];
         if ((bool)type.GetMethod("CheckOnLaunch",stat).Invoke(null,null))
         {
             type.GetMethod("AutomaticRuleCheck",Private).Invoke(ui,null);
@@ -116,6 +118,10 @@ internal static class UpdateFlowTests
             Require(!(bool)type.GetField("launcherWarning",Private).GetValue(ui) &&
                 ((string)client.GetProperty("LauncherState",stat).GetValue(null,null)).StartsWith(launcherRevision+"　"),
                 "Automatic launcher rule activation failed");
+            Require(!(bool)type.GetField("profileWarning",Private).GetValue(ui) &&
+                ((string)client.GetProperty("ProfileState",stat).GetValue(null,null)).StartsWith(profileRevision+"　"),
+                "Automatic profile activation failed");
+            Console.WriteLine("PASS automatic activation of "+revision+", "+launcherRevision+" and "+profileRevision);
         }
         var panel=(Window)type.GetMethod("UpdatePanel",Private).Invoke(ui,null);
         try
@@ -140,12 +146,29 @@ internal static class UpdateFlowTests
                 String.Join(" ",VisibleText(panel)).Contains(launcherRevision+"　"),"Launcher sync failed");
             Require(!(bool)client.GetMethod("UpdateLaunchers",stat).Invoke(null,
                 new object[]{launcherFile,CancellationToken.None,null}),"Importing the same launcher file should be a no-op");
+            var profiles=FindAction(panel,"SyncProfiles");
+            var import=FindAction(panel,"ImportProfiles");
+            Require(profiles!=null && import!=null && profiles.IsEnabled && import.IsEnabled,
+                "Missing profile rule controls");
+            profiles.BringIntoView();
+            Pump();
+            Require(profiles.IsVisible && import.IsVisible && Window.GetWindow(profiles)==panel &&
+                Window.GetWindow(import)==panel,"Profile controls inaccessible");
+            profiles.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            WaitFor(()=>profiles.IsEnabled,"Live profile sync timeout",50000);
+            Require(!(bool)type.GetField("profileWarning",Private).GetValue(ui) &&
+                String.Join(" ",VisibleText(panel)).Contains(profileRevision+"　"),"Profile sync failed");
+            Require(!(bool)client.GetMethod("UpdateProfiles",stat).Invoke(null,
+                new object[]{profileFile,CancellationToken.None,null}),"Importing matching profiles should be a no-op");
             Require(client.GetMethod("Initialize",stat).Invoke(null,null)==null &&
-                ((string)client.GetProperty("LauncherState",stat).GetValue(null,null)).StartsWith(launcherRevision+"　"),
-                "Launcher cache reload");
-            Console.WriteLine("PASS launcher check, import and reload "+launcherRevision);
+                client.GetProperty("LauncherWarning",stat).GetValue(null,null)==null &&
+                client.GetProperty("ProfileWarning",stat).GetValue(null,null)==null &&
+                ((string)client.GetProperty("State",stat).GetValue(null,null)).StartsWith(revision+"　") &&
+                ((string)client.GetProperty("LauncherState",stat).GetValue(null,null)).StartsWith(launcherRevision+"　") &&
+                ((string)client.GetProperty("ProfileState",stat).GetValue(null,null)).StartsWith(profileRevision+"　"),
+                "Rule caches did not reload independently");
+            Console.WriteLine("PASS manual update, signed offline import and reload "+revision+", "+launcherRevision+", "+profileRevision);
             Capture(panel,prefix+"-rules.png");
-            Console.WriteLine("PASS manual update and signed offline import, "+revision);
         }
         finally { panel.Close(); }
     }
@@ -161,7 +184,7 @@ internal static class UpdateFlowTests
         {
             ShowHidden(panel);
             var action = panel.Tag as Button;
-            // This is the only routed click in the entire test. Never retry or click a download.
+            // Check the app version once. Never retry or click a package download.
             Require(action != null && action.IsVisible && action.IsEnabled && Window.GetWindow(action) == panel &&
                 type.GetField("available",Private).GetValue(ui) == null && (action.Content as string) == "检查更新",
                 "Refusing to click anything except a fresh check.");
@@ -171,7 +194,7 @@ internal static class UpdateFlowTests
                 "Timed out waiting for the HTTPS manifest check.",50000);
             Capture(panel,prefix + "-live.png");
             string text = String.Join(" | ",VisibleText(panel));
-            Require(text.Contains("当前版本　v4.18.0") && text.Contains("已是最新版本") && text.Contains("版本签名已验证") &&
+            Require(text.Contains("当前版本　v4.19.0") && text.Contains("已是最新版本") && text.Contains("版本签名已验证") &&
                 (action.Content as string) == "重新检查", "Unexpected live result: " + text);
             Console.WriteLine("PASS HTTPS manifest, signature and up-to-date view / " + address);
         }
@@ -186,7 +209,7 @@ internal static class UpdateFlowTests
             new[] { typeof(Version),typeof(string),typeof(long),typeof(string),typeof(string) },null);
         const string note = "模拟版本，仅用于界面测试。";
         object info = ctor.Invoke(new object[] {
-            new Version(4,19,0),"ACE-Mode-Switch-4.19.0-x64.msi",131072L,new string('0',64),note
+            new Version(4,20,0),"ACE-Mode-Switch-4.20.0-x64.msi",131072L,new string('0',64),note
         });
         type.GetMethod("ShowUpdateIndicator",Private).Invoke(ui,new[] { info });
         var indicator = (Button)main.FindName("Updates");
@@ -198,10 +221,10 @@ internal static class UpdateFlowTests
             Capture(panel,prefix + "-simulated.png");
             string text = String.Join(" | ",VisibleText(panel));
             var download = panel.Tag as Button;
-            Require(text.Contains("发现新版 v4.19.0") && text.Contains(note) && download != null &&
+            Require(text.Contains("发现新版 v4.20.0") && text.Contains(note) && download != null &&
                 download.IsVisible && download.IsEnabled && (download.Content as string) == "下载更新",
                 "Unexpected simulated view: " + text);
-            Console.WriteLine("PASS simulated 4.19.0 indicator and download button, no package requested");
+            Console.WriteLine("PASS simulated 4.20.0 indicator and download button, no package requested");
         }
         finally { panel.Close(); }
     }
@@ -216,7 +239,7 @@ internal static class UpdateFlowTests
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
             var assembly = Assembly.LoadFile(Path.GetFullPath(args[0]));
-            Require(assembly.GetName().Version == new Version(4,18,0,0),"Expected the 4.18 client.");
+            Require(assembly.GetName().Version == new Version(4,19,0,0),"Expected the 4.19 client.");
             var type = assembly.GetType("LocalAceSwitch.ModeWindow",true);
             // Deliberately skip the production entry point, tray and background update checker.
             var ui = Activator.CreateInstance(type,true);

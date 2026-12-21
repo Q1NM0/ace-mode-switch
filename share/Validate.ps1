@@ -13,8 +13,8 @@ $package = (Get-Item -LiteralPath $Msi -ErrorAction Stop).FullName
 $build = (Get-Item -LiteralPath $Source -ErrorAction Stop).FullName
 $expected = @('AceModeSwitch.exe', 'ModeLogin.exe')
 $upgradeCode = '{D233BB31-FF60-4704-84DD-BE4F4FC63878}'
-$productCode = '{BDFC4FA9-B2C8-4342-827E-B2327BFCD244}'
-if ($TestOnly) { $productCode = '{8F81DF91-BE16-4E39-8820-9A9C6A040299}' }
+$productCode = '{D0CA83D7-73A3-40DB-8130-989081DFC6AD}'
+if ($TestOnly) { $productCode = '{FF99A06B-B893-436C-9FEB-34D4C1727B91}' }
 $componentIds = @{
     'AceModeSwitch.exe' = '{E01C9DD1-3AAA-4611-904D-4C16304F996C}'
     'ModeLogin.exe' = '{82B851C3-C4FA-4FEA-843D-D1DDC31DAACA}'
@@ -185,7 +185,7 @@ try {
 Assert-Package ($productName -and $properties['ProductName'].StartsWith($productName) -and $properties['ALLUSERS'] -eq '1') 'ProductName or ALLUSERS.'
 Write-Output "PASS Property  $($properties['ProductName'])  ALLUSERS=1"
 Assert-Package ($properties['ProductCode'] -ceq $productCode -and $properties['UpgradeCode'] -ceq $upgradeCode -and
-    $properties['ProductVersion'] -ceq '4.18.0' -and $properties['ProductLanguage'] -ceq '2052' -and
+    $properties['ProductVersion'] -ceq '4.19.0' -and $properties['ProductLanguage'] -ceq '2052' -and
     $properties['REBOOT'] -ceq 'ReallySuppress' -and !$properties['ARPNOREMOVE'] -and !$properties['ARPSYSTEMCOMPONENT']) 'Product identity, reboot or removal policy.'
 Assert-Package (($launch -ccontains '1 = 0') -eq $TestOnly.IsPresent) 'Test-only build mismatch.'
 Assert-Package (($launch -ccontains 'Installed OR NOT ACE_SAME_OR_NEWER') -and
@@ -197,9 +197,9 @@ foreach ($row in $upgrade) {
     Assert-Package ($row.UpgradeCode -ceq $upgradeCode -and !$row.Language -and !$row.Remove -and
         $properties['SecureCustomProperties'].Split(';') -ccontains $row.ActionProperty) 'UpgradeCode, language, REMOVE or secure properties.'
 }
-Assert-Package (!$older[0].VersionMin -and $older[0].VersionMax -ceq '4.18.0' -and $older[0].Attributes -ceq '0' -and
-    $newer[0].VersionMin -ceq '4.18.0' -and !$newer[0].VersionMax -and $newer[0].Attributes -ceq '258') 'Unexpected related-version boundaries or flags.'
-foreach ($supported in '3.2.0','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.12.0','4.13.0','4.14.0','4.15.0','4.16.0','4.17.0') {
+Assert-Package (!$older[0].VersionMin -and $older[0].VersionMax -ceq '4.19.0' -and $older[0].Attributes -ceq '0' -and
+    $newer[0].VersionMin -ceq '4.19.0' -and !$newer[0].VersionMax -and $newer[0].Attributes -ceq '258') 'Unexpected related-version boundaries or flags.'
+foreach ($supported in '3.2.0','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.12.0','4.13.0','4.14.0','4.15.0','4.16.0','4.17.0','4.18.0') {
     Assert-Package ([version]$supported -lt [version]$older[0].VersionMax) "Unsupported upgrade source $supported."
 }
 Assert-Package ($properties['SecureCustomProperties'] -ceq 'OSMAJOR;NETRELEASE;ACE_OLDER;ACE_SAME_OR_NEWER;ACEAPPDIR;ACEDATADIR;ACEDESKTOP') 'Unexpected secure properties.'
@@ -252,7 +252,7 @@ Assert-Package ($advice.Contains('恢复原设置…') -and $advice.Contains('�
     @($events | Where-Object { $_.Dialog_ -ceq 'Maintenance' -and $_.Event -ceq 'Remove' -and $_.Argument -ceq 'ALL' -and $_.Condition -eq '1' }).Count -eq 1) 'Uninstall reminder or removal command.'
 $finish = ($controls | Where-Object Dialog_ -CEQ 'Finish').Text -join ''
 Assert-Package ($finish.Contains('确认后才会安装更新') -and $finish.Contains('首次打开时会迁移')) 'Missing migration or update notice.'
-Write-Output 'PASS Version 4.18.0, upgrade range includes 3.2, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 4.11, 4.12, 4.13, 4.14, 4.15, 4.16 and 4.17, downgrade protection and consent notices'
+Write-Output 'PASS Version 4.19.0, upgrade range includes 3.2, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 4.11, 4.12, 4.13, 4.14, 4.15, 4.16, 4.17 and 4.18, downgrade protection and consent notices'
 Assert-Package ($media.Count -eq 1 -and $media[0].DiskId -eq '1' -and
     $media[0].LastSequence -eq '2' -and $media[0].Cabinet -ceq '#payload.cab') 'Incorrect media mapping.'
 Assert-Package ($files.Count -eq 2 -and $files[0].Sequence -eq '1' -and $files[1].Sequence -eq '2' -and
@@ -278,7 +278,7 @@ foreach ($file in $files) {
     Assert-Package ((Get-LongName $file.FileName) -ceq $file.File -and
         [long]$file.FileSize -eq $sourceFile.Length -and [int]$file.Attributes -eq 16384 -and
         $file.Version -eq $sourceFile.VersionInfo.FileVersion -and
-          ($file.Version -eq '4.18.0.0' -or ($TestOnly -and $file.Version -eq '4.17.0.0'))) "Incorrect file metadata for $($file.File)."
+          ($file.Version -eq '4.19.0.0' -or ($TestOnly -and $file.Version -eq '4.18.0.0'))) "Incorrect file metadata for $($file.File)."
     $component = @($components | Where-Object { $_.Component -ceq $file.Component_ })
     Assert-Package ($component.Count -eq 1 -and $component[0].Directory_ -ceq $appId -and
         $component[0].Attributes -ceq '256' -and !$component[0].Condition -and

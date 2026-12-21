@@ -15,6 +15,8 @@ namespace LocalAceSwitch
         private const string Header = "ACE-MODE-DISCOVERY-V1\n";
         private const string Rows = "name|Example Service\nprefix|Example-\nfolder|Vendor\\Product\\Guard Tools\n";
         private const string LauncherHeader = "ACE-MODE-LAUNCHERS-V1\n";
+        private const string ProfileHeader = "ACE-MODE-PROFILES-V1\n";
+        private const string Profile = "wuthering-cn|winforms|launcher_main.exe|launcher_main.dll|鸣潮|广州库洛科技有限公司|launcher_main.dll|launcher_main.dll|鸣潮|退出,Exit\n";
         private const string Client = "client|示例游戏|ExampleLauncher.exe|Example Launcher|Example Publisher|electron|退出启动器\n";
 
         private static void Check(bool ok,string message)
@@ -249,7 +251,7 @@ namespace LocalAceSwitch
 
             var token=CancellationToken.None;
             var hints=new RuleCache(folder,key);
-            var adapters=new RuleCache(folder,key,true);
+            var adapters=new RuleCache(folder,key,RuleChannel.Launchers);
             Check(hints.Highest==3 && adapters.Highest==0,"Channels share a floor");
             Reject<InvalidDataException>(()=>adapters.CopyPrior(hints),"migration across channels");
             Reject<InvalidDataException>(()=>hints.Save(first,token),"launcher cache injection in discovery");
@@ -257,7 +259,7 @@ namespace LocalAceSwitch
             var path1=Path.Combine(folder,"ace-launchers-0000000001.txt");
             var path2=Path.Combine(folder,"ace-launchers-0000000002.txt");
             adapters.Save(first,token);
-            Check(new RuleCache(folder,key,true).Current.Digest==original.Digest,"Restart lost adaptation");
+            Check(new RuleCache(folder,key,RuleChannel.Launchers).Current.Digest==original.Digest,"Restart lost adaptation");
             using (var stop=new CancellationTokenSource())
             {
                 stop.Cancel();
@@ -268,10 +270,10 @@ namespace LocalAceSwitch
             Check(adapters.Current.Launchers.Count==0,"Replacement retained withdrawn rules");
             Reject<InvalidDataException>(()=>adapters.Save(changed,token),"signed launcher revision conflict");
             File.WriteAllBytes(path2,changed);
-            adapters=new RuleCache(folder,key,true);
+            adapters=new RuleCache(folder,key,RuleChannel.Launchers);
             Check(adapters.Highest==2 && adapters.Current==null,"Conflicting signed copy selected on restart");
             File.WriteAllBytes(path2,new byte[]{1,2});
-            adapters=new RuleCache(folder,key,true);
+            adapters=new RuleCache(folder,key,RuleChannel.Launchers);
             Check(File.Exists(path1) && adapters.Highest==2 && adapters.Current==null,
                 "Corruption restored revoked capabilities");
             Reject<InvalidDataException>(()=>adapters.Save(changed,token),"conflicting repair");
@@ -280,13 +282,13 @@ namespace LocalAceSwitch
             Directory.CreateDirectory(moved);
             try
             {
-                var copy=new RuleCache(moved,key,true);
+                var copy=new RuleCache(moved,key,RuleChannel.Launchers);
                 copy.CopyPrior(adapters);
-                copy=new RuleCache(moved,key,true);
+                copy=new RuleCache(moved,key,RuleChannel.Launchers);
                 Check(copy.Highest==2 && copy.Current==null,"Damaged cache migration lost floor");
                 Reject<InvalidDataException>(()=>copy.Save(changed,token),"conflicting migrated repair");
                 Check(copy.Save(second,token).Launchers.Count==0,"Signed same-version repair failed");
-                var restored=new RuleCache(moved,key,true);
+                var restored=new RuleCache(moved,key,RuleChannel.Launchers);
                 Check(restored.Current.Revision==2 && restored.Current.Launchers.Count==0,"Migrated cache restart");
             }
             finally
@@ -304,11 +306,107 @@ namespace LocalAceSwitch
             adapters.Save(third,token);
             Check(adapters.Current.Revision==3 && !File.Exists(path1) && File.Exists(path2),"Launcher retention");
             File.Delete(Path.Combine(folder,"ace-launchers-0000000003.txt"));
-            adapters=new RuleCache(folder,key,true);
+            adapters=new RuleCache(folder,key,RuleChannel.Launchers);
             Check(adapters.Highest==3 && adapters.Current==null,"Missing launcher file silently downgraded");
             Check(adapters.Save(third,token).Revision==3,"Cannot restore a missing file");
             Check(new RuleCache(folder,key).Current.Digest==hints.Current.Digest,"Discovery file changed");
             Console.WriteLine("PASS launcher UTF-8, signature separation, withdrawal, migration, conflict, corruption and repair");
+        }
+
+        private static void ProfileChannel(RSACryptoServiceProvider rsa,string key,string folder)
+        {
+            const string body=ProfileHeader+"1\n"+Profile;
+            var token=CancellationToken.None;
+            var first=Sign(rsa,body);
+            var second=Sign(rsa,ProfileHeader+"2\nnone\n");
+            var conflict=Sign(rsa,ProfileHeader+"2\nbuiltin\n");
+            var third=Sign(rsa,ProfileHeader+"3\n"+Profile.Replace("退出,Exit","退出,Quit"));
+            var verified=RuleDocument.VerifyProfiles(first,key);
+            Check(verified.Revision==1 && verified.Count==1 && verified.Rules==null &&
+                verified.Launchers==null && verified.Profiles!=null,"Profile channel lost typed data");
+            Check(RuleDocument.VerifyProfiles(second,key).Profiles.Count==0 &&
+                RuleDocument.VerifyProfiles(conflict,key).Profiles.Count==5,"Profile reset and withdrawal");
+            Action<byte[]> bad=bytes=>Reject<InvalidDataException>(
+                ()=>RuleDocument.VerifyProfiles(bytes,key),"invalid signed profile");
+            bad(Sign(rsa,Header+"1\n"+Rows));
+            bad(Sign(rsa,LauncherHeader+"1\nbuiltin\n"));
+            bad(Sign(rsa,body.Replace("退出,Exit","退出登录")));
+            bad(Sign(rsa,body.Replace("launcher_main.exe",@"..\launcher_main.exe")));
+            bad(Sign(rsa,body.Replace("launcher_main.dll","other.dll")));
+            bad(Sign(rsa,body.Replace("广州库洛科技有限公司","其他发布者")));
+            bad(Sign(rsa,body.Replace("winforms","native")));
+            bad(Sign(rsa,body+Profile));
+            bad(Sign(rsa,body.Replace("1\n"+Profile,"01\n"+Profile)));
+            bad(Sign(rsa,body.Replace("\n","\r\n")));
+            bad(Sign(rsa,"\uFEFF"+body));
+            bad(first.Take(first.Length-1).ToArray());
+            bad(new byte[RuleDocument.Limit+1]);
+            using (var stranger=Signer(2048)) bad(Sign(stranger,body));
+            var changed=(byte[])first.Clone();
+            changed[ProfileHeader.Length]=(byte)'2';
+            bad(changed);
+
+            var hints=new RuleCache(folder,key);
+            var launchers=new RuleCache(folder,key,RuleChannel.Launchers);
+            var profiles=new RuleCache(folder,key,RuleChannel.Profiles);
+            Check(profiles.Highest==0 && profiles.Current==null && hints.Highest==3 &&
+                launchers.Highest==3,"Profile version floor is not independent");
+            Reject<InvalidDataException>(()=>profiles.CopyPrior(launchers),"launcher to profile migration");
+            Reject<InvalidDataException>(()=>launchers.Save(conflict,token),"profiles as launcher rules");
+            Reject<InvalidDataException>(()=>hints.Save(first,token),"profiles as discovery hints");
+            var one=Path.Combine(folder,"ace-profiles-0000000001.txt");
+            var two=Path.Combine(folder,"ace-profiles-0000000002.txt");
+            var three=Path.Combine(folder,"ace-profiles-0000000003.txt");
+            profiles.Save(first,token);
+            Check(new RuleCache(folder,key,RuleChannel.Profiles).Current.Digest==verified.Digest,"Profile restart");
+            using (var cancel=new CancellationTokenSource())
+            {
+                cancel.Cancel();
+                Reject<OperationCanceledException>(()=>profiles.Save(second,cancel.Token),"cancelled profile update");
+                Check(!File.Exists(two),"Cancelled profile reached disk");
+            }
+            profiles.Save(second,token);
+            Reject<InvalidDataException>(()=>profiles.Save(conflict,token),"profile revision conflict");
+            File.WriteAllBytes(two,conflict);
+            profiles=new RuleCache(folder,key,RuleChannel.Profiles);
+            Check(profiles.Highest==2 && profiles.Current==null,"Replaced signed profile accepted");
+            File.WriteAllBytes(two,new byte[]{1});
+            profiles=new RuleCache(folder,key,RuleChannel.Profiles);
+            Check(profiles.Highest==2 && profiles.Current==null,"Corrupt profile reactivated withdrawn identity");
+            Reject<InvalidDataException>(()=>profiles.Save(first,token),"profile replay");
+            var moved=Path.Combine(folder,"migrated-profiles");
+            Directory.CreateDirectory(moved);
+            try
+            {
+                var copy=new RuleCache(moved,key,RuleChannel.Profiles);
+                copy.CopyPrior(profiles);
+                copy=new RuleCache(moved,key,RuleChannel.Profiles);
+                Check(copy.Highest==2 && copy.Current==null,"Migrated profile lost digest floor");
+                Reject<InvalidDataException>(()=>copy.Save(conflict,token),"profile repair conflict");
+                Check(copy.Save(second,token).Profiles.Count==0,"Original withdrawal repair");
+            }
+            finally
+            {
+                ValidateFolder(moved);
+                foreach (var file in Directory.GetFiles(moved))
+                {
+                    Check(Path.GetDirectoryName(Path.GetFullPath(file))==moved &&
+                        (File.GetAttributes(file)&FileAttributes.ReparsePoint)==0,"Unsafe profile cleanup path");
+                    File.Delete(file);
+                }
+                Directory.Delete(moved,false);
+            }
+            profiles.Save(second,token);
+            profiles.Save(third,token);
+            Check(!File.Exists(one) && File.Exists(two) && File.Exists(three),"Profile retention");
+            File.Delete(three);
+            profiles=new RuleCache(folder,key,RuleChannel.Profiles);
+            Check(profiles.Highest==3 && profiles.Current==null,"Missing profile rollback");
+            Check(profiles.Save(third,token).Revision==3,"Repair deleted signed profile");
+            Check(new RuleCache(folder,key).Current.Digest==hints.Current.Digest &&
+                new RuleCache(folder,key,RuleChannel.Launchers).Current.Digest==launchers.Current.Digest,
+                "Profile update changed another channel");
+            Console.WriteLine("PASS signed profiles, channel isolation, cancellation, conflicts, withdrawal, repair and migration");
         }
 
         private static void ValidateFolder(string folder)
@@ -336,6 +434,7 @@ namespace LocalAceSwitch
                     Format(rsa,key,folder);
                     Cache(rsa,key,folder);
                     LauncherChannel(rsa,key,folder);
+                    ProfileChannel(rsa,key,folder);
                 }
             }
             finally

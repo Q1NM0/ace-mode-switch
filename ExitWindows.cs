@@ -19,6 +19,7 @@ namespace LocalAceSwitch
         internal bool Tray, Shared, Special;
         internal bool OnlineOnly;
         internal LauncherRules.Entry Adapter;
+        internal LauncherProfiles.Entry Profile;
         internal TrayProtocol Protocol;
         internal uint Icon;
         internal long Started;
@@ -61,6 +62,7 @@ namespace LocalAceSwitch
         {
             var list = new List<ExitTarget>();
             var adapters=LauncherRules.Active;
+            var profiles=LauncherProfiles.Active;
             var paths=(activePaths ?? new string[0]).Where(p=>!String.IsNullOrWhiteSpace(p)).Distinct(Same).ToList();
             foreach (var game in games)
             {
@@ -93,6 +95,7 @@ namespace LocalAceSwitch
                             games.Count(g=>!String.IsNullOrEmpty(g.Root) &&
                                 path.StartsWith(g.Root+"\\",StringComparison.OrdinalIgnoreCase))!=1) continue;
                         string name=Path.GetFileName(path);
+                        if (LauncherProfiles.Reserved(name)) continue;
                         bool standard=Regex.IsMatch(name,@"(?:launcher|启动器|登录器)(?:[-_.]?(?:x?64|x?86|win64|win32))?\.exe\z",
                             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
                         if ((standard || adapters.Candidate(game.Name,name)) &&
@@ -103,6 +106,7 @@ namespace LocalAceSwitch
                 }
                 if (!String.IsNullOrEmpty(game.SteamId) || String.IsNullOrEmpty(game.Launcher) ||
                     games.Any(g => g != game && Same.Equals(g.Launcher,game.Launcher))) continue;
+                if (LauncherProfiles.Reserved(Path.GetFileName(game.Launcher))) continue;
                 if (game.IsValorant ? Same.Equals(Path.GetFileName(game.Launcher),ClientInfo.ChinaExe) :
                     GameCatalog.Launcher(game.Root,game.Launcher) != null)
                 {
@@ -112,8 +116,8 @@ namespace LocalAceSwitch
             }
             foreach (var path in paths)
             {
-                if (!DedicatedLaunchers.IsClient(Path.GetFileName(path)) || PlatformPath(path) ||
-                    ProtectedPath.IsMatch(path) || games.Any(g=>Same.Equals(g.Launcher,path))) continue;
+                if (!profiles.Clients.Contains(Path.GetFileName(path),Same) || PlatformPath(path) ||
+                    ProtectedPath.IsMatch(path) || games.Count(g=>Same.Equals(g.Launcher,path))>1) continue;
                 var owners=games.Where(g=>!String.IsNullOrEmpty(g.Root) &&
                     path.StartsWith(g.Root+"\\",StringComparison.OrdinalIgnoreCase)).ToList();
                 if (owners.Count>1 || owners.Any(g=>g.IsValorant || !String.IsNullOrEmpty(g.SteamId))) continue;
@@ -156,9 +160,15 @@ namespace LocalAceSwitch
                 String.IsNullOrWhiteSpace(product) || SharedPlatform.IsMatch(product) || SharedPlatform.IsMatch(item.Name) ||
                 PlatformPath(item.Path) || ProtectedPath.IsMatch(item.Path)) return false;
             if (item.Special)
-                return item.Tray && !item.OnlineOnly && item.Adapter==null &&
-                    DedicatedLaunchers.Identify(item.Path,product,original,publisher,protocol)!=null;
-            if (protocol==TrayProtocol.WinForms ||
+            {
+                if (!item.Tray || item.OnlineOnly || item.Adapter!=null) return false;
+                var match=LauncherProfiles.Active.Match(Path.GetFileName(item.Path),product,original,publisher,protocol.ToString());
+                if (match==null) return false;
+                item.Profile=match;
+                item.Name=match.Name;
+                return true;
+            }
+            if (protocol==TrayProtocol.WinForms || LauncherProfiles.Reserved(Path.GetFileName(item.Path)) ||
                 (!String.IsNullOrEmpty(original) && !Same.Equals(original,Path.GetFileName(item.Path)))) return false;
             bool tencent=Same.Equals(publisher,"Tencent Technology (Shenzhen) Company Limited");
             if (Delta(item.Name) && !tencent) return false;
@@ -184,8 +194,7 @@ namespace LocalAceSwitch
                         string signerName=ClientInfo.VerifiedPublisher(file);
                         if (!MatchDedicated(item,meta.ProductName,meta.OriginalFilename,signerName,protocol,
                             out adapter,out onlineOnly)) return false;
-                        item.Name=DedicatedLaunchers.Identify(item.Path,meta.ProductName,meta.OriginalFilename,signerName,protocol);
-                        return DedicatedLaunchers.Companion(item.Path,item.Name);
+                        return DedicatedLaunchers.Companion(item.Path,item.Profile);
                     }
                     if (item.Shared)
                     {
@@ -263,6 +272,9 @@ namespace LocalAceSwitch
                 expected.Name == live.Name && expected.Game == live.Game &&
                 expected.Shared == live.Shared && expected.Tray == live.Tray && expected.Icon == live.Icon &&
                 expected.OnlineOnly==live.OnlineOnly && expected.Special==live.Special &&
+                (!expected.Special ? expected.Profile==null && live.Profile==null :
+                    DedicatedLaunchers.Current(expected) && DedicatedLaunchers.Current(live) &&
+                    expected.Profile.Identity==live.Profile.Identity && expected.Profile.Revision==live.Profile.Revision) &&
                 (expected.Adapter==null ? live.Adapter==null : live.Adapter!=null &&
                     live.Adapter.Identity==expected.Adapter.Identity && LauncherRules.Active.Contains(expected.Adapter)) &&
                 expected.Protocol == live.Protocol && (!expected.Shared || expected.Tray) &&
@@ -309,7 +321,7 @@ namespace LocalAceSwitch
             else if (window != process.MainWindowHandle || !Visible(process,window)) return null;
             return new ExitTarget { Pid = process.Id, Started = started, Window = window, Name = candidate.Name,
                 Path = candidate.Path, Game = candidate.Game, Tray=tray, Icon=icon, Protocol=protocol, Shared=candidate.Shared,
-                Special=candidate.Special,Adapter=adapter,OnlineOnly=onlineOnly };
+                Special=candidate.Special,Profile=candidate.Profile,Adapter=adapter,OnlineOnly=onlineOnly };
         }
 
         internal static List<ExitTarget> Find(bool games,bool shared,IEnumerable<string> activePaths)

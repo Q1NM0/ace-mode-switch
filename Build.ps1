@@ -13,9 +13,13 @@ try {
     if ($LASTEXITCODE) { throw 'Sign-in helper compilation failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.VerifyModes /out:VerifyModes.exe @backend VerifyModes.cs
     if ($LASTEXITCODE) { throw 'Verification build failed.' }
+    foreach ($part in 'DisplayLaunch','DesktopGame','MonitorDevice') {
+        & $compiler @common /target:exe "/main:LocalAceSwitch.${part}Tests" "/out:${part}Tests.exe" @backend "$part.cs" "${part}Tests.cs"
+        if ($LASTEXITCODE) { throw "$part test compilation failed." }
+    }
     & $compiler @common /target:exe /main:LocalAceSwitch.ComponentReportTests /out:ComponentReportTests.exe @backend ComponentReportTests.cs
     if ($LASTEXITCODE) { throw 'Component report test build failed.' }
-    $exitSupport = '/r:UIAutomationClient.dll','/r:UIAutomationTypes.dll','LauncherTray.cs','ExitWindows.cs','WeGameRegistration.cs','LauncherRules.cs','DedicatedLaunchers.cs'
+    $exitSupport = '/r:UIAutomationClient.dll','/r:UIAutomationTypes.dll','LauncherTray.cs','ExitWindows.cs','WeGameRegistration.cs','LauncherRules.cs','LauncherProfiles.cs','DedicatedLaunchers.cs'
     & $compiler @common /target:exe /main:LocalAceSwitch.WeGameTests /out:WeGameTests.exe @backend WeGameRegistration.cs WeGameTests.cs
     if ($LASTEXITCODE) { throw 'WeGame tests build failed.' }
     & $compiler @common @wpf /target:exe /main:LocalAceSwitch.ExitAssistTests /out:ExitAssistTests.exe @backend @exitSupport Diagnostics.cs ExitAssist.cs ExitAssistTests.cs
@@ -64,12 +68,12 @@ try {
     if ($LASTEXITCODE) { throw 'Registration recovery test build failed.' }
     & $compiler @common /r:System.Drawing.dll /target:exe /main:LocalAceSwitch.DiagnosticsTests /out:DiagnosticsTests.exe @backend Diagnostics.cs TrayArtwork.cs DiagnosticsTests.cs
     if ($LASTEXITCODE) { throw 'Diagnostic test build failed.' }
-    & $compiler @common /target:exe /main:LocalAceSwitch.RuleProbe /out:RuleProbe.exe @updater InstallLocation.cs DiscoveryRules.cs LauncherRules.cs RuleDocument.cs RuleProbe.cs
+    & $compiler @common /target:exe /main:LocalAceSwitch.RuleProbe /out:RuleProbe.exe @updater InstallLocation.cs DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleProbe.cs
     if ($LASTEXITCODE) { throw 'Signed rule check tool build failed.' }
-    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs RuleDocument.cs RuleCache.cs RuleTests.cs
+    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs MonitorDevice.cs @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

@@ -68,10 +68,11 @@ namespace LocalAceSwitch
         {
             var item=new ExitTarget {Path=@"E:\Launcher\"+file,Name=title,Tray=true,Special=true,
                 Pid=37,Icon=1,Started=10,Window=new IntPtr(45),Protocol=protocol};
+            Check(!LauncherTray.Accepts(item,exit),"unverified profile cannot select a menu item");
             bool extra;
             LauncherRules.Entry entry;
-            Check(DedicatedLaunchers.Identify(item.Path,product,original,signer,protocol)==title &&
-                ExitWindows.MatchDedicated(item,product,original,signer,protocol,out entry,out extra) &&
+            Check(ExitWindows.MatchDedicated(item,product,original,signer,protocol,out entry,out extra) &&
+                item.Profile.Name==title &&
                 !extra && entry==null && LauncherTray.Accepts(item,exit) && LauncherTray.Accepts(item,"退出"),
                 title+" dedicated launcher");
             foreach(var label in new[]{"退出登录","退出账号","退出游戏","Exit Game","Log Out","Sign Out","Quit...","退出 "})
@@ -100,9 +101,92 @@ namespace LocalAceSwitch
                     ExitWindows.Candidates(new List<GameInfo>(),new[]{item.Path}).Count==0,"excluded path "+root);
             }
         }
+        private static void CheckProfiles()
+        {
+            const string source="strinova|qt|StrinovaLauncher.exe|StrinovaLauncherGUI.exe|Strinova Launcher|Shenzhen iDreamsky Technology Company Limited|uninstall.exe|uninstall.exe|Strinova uninstaller|退出启动器,Exit Launcher";
+            const string path=@"F:\游戏\Strinova\StrinovaLauncher.exe";
+            var game=new GameInfo{Name="Strinova",Root=@"F:\游戏\Strinova",Launcher=path,
+                Evidence=@"F:\游戏\Strinova\AntiCheatExpert\ACE-GameInfo.dat"};
+            var games=new List<GameInfo>{game};
+            foreach(string bad in new[]{
+                source.Replace("strinova|","other|"),
+                source.Replace("|qt|","|winforms|"),
+                source.Replace("|qt|","|native|"),
+                source.Replace("StrinovaLauncher.exe","StrinovaGame.exe"),
+                source.Replace("StrinovaLauncher.exe","wegame.exe"),
+                source.Replace("StrinovaLauncher.exe","ACE.exe"),
+                source.Replace("StrinovaLauncher.exe","StrinovaUpdater.exe"),
+                source.Replace("StrinovaLauncher.exe",@"..\StrinovaLauncher.exe"),
+                source.Replace("StrinovaLauncher.exe","StrinovaLauncher.exe.exe"),
+                source.Replace("StrinovaLauncher.exe","Strinova*.exe"),
+                source.Replace("StrinovaLauncherGUI.exe","svchost.exe"),
+                source.Replace("Strinova Launcher|","Steam|"),
+                source.Replace("uninstall.exe","cmd.exe"),
+                source.Replace("uninstall.exe","StrinovaLauncher.exe"),
+                source.Replace("uninstall.exe","-"),
+                source.Replace("Strinova uninstaller"," "),
+                source.Replace("iDreamsky","Other"),
+                source.Replace("iDreamsky","iDreamsky X"),
+                source.Replace("退出启动器","退出登录"),
+                source.Replace("退出启动器","退出游戏"),
+                source.Replace("退出启动器","Exit Launcher"),
+                source.Replace("Exit Launcher","Exit\u202E Launcher"),
+                source.Replace("Exit Launcher","https://example.invalid"),
+                source.Replace("Exit Launcher",""),
+                source+"|other"
+            })
+            {
+                try { LauncherProfiles.Parse(2,new[]{bad}); Check(false,"unsafe profile accepted"); }
+                catch (System.IO.InvalidDataException) { }
+            }
+            foreach(string[] bad in new[]{new[]{source,source.Replace("退出启动器","退出")},
+                new[]{source,"none"},new[]{"builtin",source},new string[0]})
+            {
+                try { LauncherProfiles.Parse(2,bad); Check(false,"malformed profile set"); }
+                catch (System.IO.InvalidDataException) { }
+            }
+            const string kuro="wuthering-cn|winforms|WuWa.exe|launcher_main.dll|鸣潮|广州库洛科技有限公司|launcher_main.dll|launcher_main.dll|鸣潮|退出";
+            try { LauncherProfiles.Parse(2,new[]{kuro}); Check(false,"unqualified game executable"); }
+            catch (System.IO.InvalidDataException) { }
+            var next=LauncherProfiles.Parse(2,new[]{source});
+            LauncherProfiles.Publish(next);
+            var item=ExitWindows.Candidates(games,new[]{path}).Single(x=>x.Path==path);
+            Check(item.Special && item.Tray,"special target wins over generic launcher");
+            item.Protocol=TrayProtocol.Qt; item.Pid=5; item.Window=new IntPtr(9); item.Started=77;
+            LauncherRules.Entry adapter;
+            bool online;
+            Check(ExitWindows.MatchDedicated(item,"Strinova Launcher","StrinovaLauncherGUI.exe",
+                "Shenzhen iDreamsky Technology Company Limited",item.Protocol,out adapter,out online) &&
+                !online && adapter==null && item.Profile.Side=="uninstall.exe" &&
+                item.Profile.MatchesSide("Strinova uninstaller","uninstall.exe",item.Profile.Signer) &&
+                !item.Profile.MatchesSide("Strinova uninstaller","uninstall.exe","Shenzhen iDreamsky Technology Co., Ltd.") &&
+                !item.Profile.MatchesSide("Strinova uninstaller","uninst.exe",item.Profile.Signer) &&
+                !item.Profile.MatchesSide("Wrong","uninstall.exe",item.Profile.Signer),"new exact metadata");
+            Check(ExitWindows.SameWindow(item,item) && LauncherTray.Accepts(item,"退出启动器") &&
+                LauncherTray.Accepts(item,"Exit Launcher") && !LauncherTray.Accepts(item,"退出") &&
+                !LauncherTray.Accepts(item,"Quit"),"specific exit vocabulary only");
+            LauncherProfiles.Publish(LauncherProfiles.Parse(2,new[]{source.Replace("退出启动器","退出")}));
+            Check(!ExitWindows.SameWindow(item,item) && !LauncherTray.Accepts(item,"Exit Launcher"),"identity drift");
+            LauncherProfiles.Publish(LauncherProfiles.Parse(3,new[]{source}));
+            Check(!ExitWindows.SameWindow(item,item) && !LauncherTray.Accepts(item,"退出启动器"),"new revision requires fresh consent");
+            LauncherProfiles.Publish(LauncherProfiles.Parse(4,new[]{"none"}));
+            Check(LauncherProfiles.Active.Count==0 && !ExitWindows.Candidates(games,new[]{path}).Any(x=>x.Path==path),
+                "revoked special cannot fall back to generic launcher handling");
+            LauncherProfiles.Publish(LauncherProfiles.Parse(5,new[]{kuro.Replace("WuWa.exe","WuWaLauncher2.exe").Replace("退出","退出启动器")}));
+            var forms=Owner(@"E:\Kuro\WuWaLauncher2.exe");
+            forms.Protocol=TrayProtocol.WinForms; forms.Special=true;
+            Check(ExitWindows.MatchDedicated(forms,"鸣潮","launcher_main.dll","广州库洛科技有限公司",
+                forms.Protocol,out adapter,out online) && LauncherTray.Accepts(forms,"退出启动器") &&
+                !LauncherTray.Accepts(forms,"退出"),"new WinForms executable and menu");
+            LauncherProfiles.Publish(LauncherProfiles.Parse(6,new[]{"builtin"}));
+            Check(LauncherProfiles.Active.Count==5 && !LauncherTray.Accepts(forms,"退出启动器"),"restore exact defaults");
+            LauncherProfiles.Publish(LauncherProfiles.BuiltIn);
+            Console.WriteLine("PASS signed-profile model, renamed pair, exact side metadata, withdrawal and fresh consent");
+        }
         internal static int Main()
         {
             CheckAdapters();
+            CheckProfiles();
             Dedicated("鸣潮","launcher_main.exe","鸣潮","launcher_main.dll","广州库洛科技有限公司",TrayProtocol.WinForms,"退出");
             Dedicated("Wuthering Waves","launcher_main.exe","Wuthering Waves","launcher_main.dll",
                 "KURO TECHNOLOGY (HONG KONG) CO., LIMITED",TrayProtocol.WinForms,"Exit");

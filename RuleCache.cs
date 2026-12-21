@@ -12,7 +12,8 @@ namespace LocalAceSwitch
     // Versioned filenames retain the revision floor even if a file is truncated.
     internal sealed class RuleCache
     {
-        private readonly bool launchers;
+        private readonly RuleChannel channel;
+        private readonly bool pinDigest;
         private readonly string stem, floorFile;
         private readonly Regex fileName;
         private int floorRevision;
@@ -41,11 +42,19 @@ namespace LocalAceSwitch
         {
             return Path.Combine(folder,stem+revision.ToString("D10",CultureInfo.InvariantCulture)+".txt");
         }
-        internal RuleCache(string directory,string publicKey,bool launcherChannel=false)
+        internal RuleCache(string directory,string publicKey,RuleChannel selected=RuleChannel.Discovery)
         {
             folder=directory; key=publicKey;
-            launchers=launcherChannel;
-            string name=launchers ? "ace-launchers" : "ace-rules";
+            channel=selected;
+            pinDigest=channel!=RuleChannel.Discovery;
+            string name;
+            switch (channel)
+            {
+                case RuleChannel.Discovery: name="ace-rules"; break;
+                case RuleChannel.Launchers: name="ace-launchers"; break;
+                case RuleChannel.Profiles: name="ace-profiles"; break;
+                default: throw new ArgumentOutOfRangeException("selected");
+            }
             floorFile=Path.Combine(folder,name+".floor");
             stem=name+"-";
             fileName=new Regex(@"\A"+Regex.Escape(stem)+@"([0-9]{10})\.txt\z",RegexOptions.CultureInvariant);
@@ -53,15 +62,15 @@ namespace LocalAceSwitch
         }
         private RuleDocument Verify(byte[] bytes)
         {
-            return launchers ? RuleDocument.VerifyLaunchers(bytes,key) : RuleDocument.Verify(bytes,key);
+            return RuleDocument.VerifyChannel(bytes,key,channel);
         }
 
         // Launchers affect eligibility for user-approved exit requests. A damaged
         // latest revision must never re-enable a rule withdrawn in a newer release.
         // Keep the digest outside the payload so repairs cannot change a revision.
-        private void RememberLauncher(int revision,string digest)
+        private void RememberDigest(int revision,string digest)
         {
-            if (!launchers || revision<1 || revision<=floorRevision) return;
+            if (!pinDigest || revision<1 || revision<=floorRevision) return;
             CheckFolder(folder);
             string temp=Path.Combine(folder,".rules-"+Guid.NewGuid().ToString("N")+".tmp");
             bool created=false;
@@ -102,10 +111,10 @@ namespace LocalAceSwitch
             try
             {
                 byte[] floor=RuleDocument.ReadSmall(floorFile);
-                if (floor.Length!=(launchers?68:4) || BitConverter.ToInt32(floor,0)<1)
+                if (floor.Length!=(pinDigest?68:4) || BitConverter.ToInt32(floor,0)<1)
                     throw new InvalidDataException("规则迁移记录有误。");
                 Highest=floorRevision=BitConverter.ToInt32(floor,0);
-                if (launchers)
+                if (pinDigest)
                 {
                     floorDigest=System.Text.Encoding.ASCII.GetString(floor,4,64);
                     if (!Regex.IsMatch(floorDigest,@"\A[A-F0-9]{64}\z"))
@@ -125,24 +134,24 @@ namespace LocalAceSwitch
                 try
                 {
                     var doc=Verify(RuleDocument.ReadSmall(file));
-                    if (doc.Revision!=n || (launchers && n==floorRevision && doc.Digest!=floorDigest)) continue;
+                    if (doc.Revision!=n || (pinDigest && n==floorRevision && doc.Digest!=floorDigest)) continue;
                     good.Add(n);
                     if (Current==null || n>Current.Revision) Current=doc;
                 }
                 catch (Exception) { /* Never interpret an unauthenticated cache file. */ }
             }
-            if (launchers && Current!=null && Current.Revision!=Highest) Current=null;
+            if (pinDigest && Current!=null && Current.Revision!=Highest) Current=null;
         }
         // A new account folder inherits both usable copies, never the damaged
         // bytes. Preserve the revision floor when the newest copy was corrupt.
         internal void CopyPrior(RuleCache old)
         {
-            if (launchers!=old.launchers) throw new InvalidDataException("不能混用两种规则目录记录。");
+            if (channel!=old.channel) throw new InvalidDataException("不能混用不同类型的规则目录记录。");
             if (Highest!=0) return;
-            if (launchers)
+            if (pinDigest)
             {
                 if (old.Current!=null) Save(old.Current.Bytes,CancellationToken.None);
-                else RememberLauncher(old.Highest,old.Highest==old.floorRevision ? old.floorDigest : null);
+                else RememberDigest(old.Highest,old.Highest==old.floorRevision ? old.floorDigest : null);
                 return;
             }
             foreach (int n in old.good.OrderByDescending(x=>x).Take(2).Reverse())
@@ -169,13 +178,13 @@ namespace LocalAceSwitch
             var doc=Verify(bytes);
             Reload();
             if (doc.Revision<Highest) throw new InvalidDataException("规则版本倒退，已保留本机版本。");
-            if (launchers && doc.Revision==Highest && Current==null &&
+            if (pinDigest && doc.Revision==Highest && Current==null &&
                 (doc.Revision!=floorRevision || doc.Digest!=floorDigest))
                 throw new InvalidDataException("启动器规则与原记录不符，请使用原签名文件或更新版本。");
             if (Current!=null && doc.Revision==Current.Revision)
             {
                 if (doc.Digest!=Current.Digest) throw new InvalidDataException("同一规则版本内容不一致，已保留原文件。");
-                RememberLauncher(doc.Revision,doc.Digest);
+                RememberDigest(doc.Revision,doc.Digest);
                 return Current;
             }
             string target=PathFor(doc.Revision);
@@ -204,7 +213,7 @@ namespace LocalAceSwitch
                 created=false;
                 Reload();
                 if (Current==null || Current.Digest!=doc.Digest) throw new IOException("规则回读失败。");
-                RememberLauncher(doc.Revision,doc.Digest);
+                RememberDigest(doc.Revision,doc.Digest);
                 if (Current==null || Current.Digest!=doc.Digest) throw new IOException("启动器规则回读失败。");
                 // Confined to older signed copies with matching canonical names.
                 foreach (int n in good.OrderByDescending(x=>x).Skip(2))

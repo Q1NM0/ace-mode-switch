@@ -87,10 +87,17 @@ internal static class CheckInstalledUI
             "Details should be " + (expanded ? "expanded" : "collapsed"));
         foreach (string key in new[] {"Live","Preview","ComponentSummary","History","Copy"})
             Require(((FrameworkElement)window.FindName(key)).IsVisible == expanded, key + " outside disclosure");
-        foreach (string key in new[] {"Saved","Daily","China","Inspect","Count","Feedback"})
+        foreach (string key in new[] {"Saved","RunSummary","More","Refresh","Updates"})
             Require(((FrameworkElement)window.FindName(key)).IsVisible, key + " should remain visible");
-        Require(((Button)window.FindName("Apply")).IsVisible || ((Button)window.FindName("Restart")).IsVisible,
-            "Missing primary action");
+        var quick=(Button)window.FindName("QuickSwitch");
+        bool compact=quick.IsVisible && !expanded;
+        foreach (string key in new[] {"Daily","China"})
+            Require(((FrameworkElement)window.FindName(key)).IsVisible != compact,key+" mode selection visibility");
+        if (compact) Require(!((FrameworkElement)window.FindName("Count")).IsVisible &&
+            !((Button)window.FindName("Apply")).IsVisible && quick.IsEnabled,"Compact home must have only one switch action");
+        else Require(quick.IsVisible || ((Button)window.FindName("Apply")).IsVisible ||
+            ((Button)window.FindName("Restart")).IsVisible || ((Button)window.FindName("DiagnoseNow")).IsVisible ||
+            ((FrameworkElement)window.FindName("Modes")).IsVisible,"Missing primary action");
         Require(!String.IsNullOrWhiteSpace(((TextBlock)window.FindName("Saved")).Text),
             "Missing saved state");
     }
@@ -157,7 +164,7 @@ internal static class CheckInstalledUI
         var count = (TextBlock)window.FindName("Count");
         var preview = (StackPanel)window.FindName("Preview");
         CheckDetails(window,false);
-        Require(count.IsVisible && !String.IsNullOrWhiteSpace(count.Text),"No preview count in compact view");
+        Require((issues==0 && edits==0 || count.IsVisible) && !String.IsNullOrWhiteSpace(count.Text),"No preview count for a pending change");
         if ((bool)Field(ui,"CanAssist"))
         {
             Require(issues == 1 && edits > 0 && apply.IsEnabled && (string)apply.Content == "协助退出…" &&
@@ -346,7 +353,7 @@ internal static class CheckInstalledUI
         type.GetMethod("Display",Private).Invoke(ui,new[]{snapshot});
         type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
         VerifyPreview(ui,window,true);
-        Require(((Border)window.FindName("DailyBadge")).IsVisible && !((Border)window.FindName("LegacyNote")).IsVisible &&
+        Require(((Border)window.FindName("DailyBadge")).Visibility==Visibility.Visible && !((Border)window.FindName("LegacyNote")).IsVisible &&
             !((Button)window.FindName("Apply")).IsEnabled, "Applied daily configuration should no longer prompt");
         Console.WriteLine("PASS simulated legacy review, full 12-item preview, confirmation, saved state");
         var audit = Activator.CreateInstance(asm.GetType("LocalAceSwitch.StartupAudit",true),true);
@@ -519,6 +526,8 @@ internal static class CheckInstalledUI
                 break;
             }
         }));
+        if(!restore.IsVisible) ((Button)main.FindName("More")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Require(restore.IsVisible,"Settings should be reachable from More");
         restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (failed != null) throw failed;
         Require(clicked && !main.IsVisible && Field(ui,"tray") != null,"Explicit tray action did not hide the tool");
@@ -557,6 +566,39 @@ internal static class CheckInstalledUI
             Require(!apply.IsEnabled && !restart.IsEnabled, "Actions enabled during startup");
             window.Show();
             Until(() => refresh.IsEnabled);
+            var quick=window.FindName("QuickSwitch") as Button;
+            if ((bool)Field(ui,"AtRest"))
+            {
+                Require(quick!=null && quick.IsVisible && quick.IsEnabled && !feedback.IsVisible &&
+                    !((FrameworkElement)window.FindName("Modes")).IsVisible &&
+                    (string)quick.Content==(daily.IsChecked==true?"切换到 ACE 模式":"切换到日常模式"),"One correct next action");
+                Capture(window,prefix+"-home",1);
+                ToggleDetails(window,true);
+                Require(((FrameworkElement)window.FindName("Modes")).IsVisible,"Switch options unavailable in details");
+                ToggleDetails(window,false);
+            }
+            var more = window.FindName("More") as Button;
+            Require(more!=null && more.IsVisible && !((FrameworkElement)window.FindName("Games")).IsVisible,
+                "The compact home should put tools in More");
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            foreach(string key in new[]{"Stretch","Games","Backups","Inspect","Restore","ExitTool"})
+                Require(((Button)window.FindName(key)).IsVisible, key+" is unreachable");
+            Capture(window,prefix+"-more",1);
+            more.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            window.UpdateLayout();
+            Console.WriteLine("PASS compact home and all six tools open and close");
+            var panelMethod=type.GetMethod("StretchWindow",Private);
+            foreach (bool installed in new[]{false,true})
+            {
+                var panel=(Window)panelMethod.Invoke(ui,new object[]{installed ? "preview" : null});
+                PreviewWindow(panel,prefix+(installed ? "-stretch" : "-manual"),delegate(Window view) {
+                    var launch=(Button)view.FindName("StretchStart");
+                    Require(launch!=null && launch.IsVisible==installed,"Unexpected launcher on a PC without VALORANT");
+                    Require(((Button)view.FindName("StretchManual")).IsVisible,"Missing manual stretch control");
+                });
+            }
+            Console.WriteLine("PASS stretch view with and without the optional launcher, no device writes");
             CheckDetails(window,false);
             Require(live.Children.Count == 4, "Live data missing: " + feedback.Text);
             object initial = Field(ui,"state");
@@ -568,7 +610,7 @@ internal static class CheckInstalledUI
             CheckCoverage(ui,window);
             bool legacy = (bool)Field(initial,"LegacyDaily");
             string savedMode = Convert.ToString(initial.GetType().GetProperty("Saved",Private).GetValue(initial,null));
-            Require(((Border)window.FindName("LegacyNote")).IsVisible == legacy && badge.IsVisible == (!legacy && savedMode == "Daily"),
+            Require(((Border)window.FindName("LegacyNote")).IsVisible == legacy && (badge.Visibility==Visibility.Visible) == (!legacy && savedMode == "Daily"),
                 "Saved configuration and legacy prompt disagree");
             Require(daily.IsChecked == (legacy || savedMode == "Daily") && china.IsChecked == (!legacy && savedMode == "Ace"),
                 "Initial selection does not match saved configuration");

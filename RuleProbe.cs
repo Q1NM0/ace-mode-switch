@@ -12,29 +12,39 @@ namespace LocalAceSwitch
             try
             {
                 if (args.Length != 2) throw new ArgumentException("Expected an operation and a file.");
-                bool launchers=args[0]=="--online-launchers" || args[0]=="--verify-launchers";
-                if (!launchers && args[0]!="--online" && args[0]!="--verify" && args[0]!="--validate-launchers")
-                    throw new ArgumentException("Use --verify, --online, --verify-launchers, --online-launchers or --validate-launchers.");
-                var bytes = RuleDocument.ReadSmall(Path.GetFullPath(args[1]));
-                if (args[0]=="--validate-launchers")
+                RuleChannel channel;
+                switch (args[0])
                 {
-                    string text=RuleDocument.LauncherText(bytes).Replace("\r\n","\n");
+                    case "--online": case "--verify": channel=RuleChannel.Discovery; break;
+                    case "--online-launchers": case "--verify-launchers": case "--validate-launchers":
+                        channel=RuleChannel.Launchers; break;
+                    case "--online-profiles": case "--verify-profiles": case "--validate-profiles":
+                        channel=RuleChannel.Profiles; break;
+                    default: throw new ArgumentException("Use --verify or --online, optionally with -launchers or -profiles. Unsigned sources: --validate-launchers or --validate-profiles.");
+                }
+                var bytes = RuleDocument.ReadSmall(Path.GetFullPath(args[1]));
+                if (args[0].StartsWith("--validate-",StringComparison.Ordinal))
+                {
+                    string text=RuleDocument.LauncherText(bytes);
                     if (text.EndsWith("\n",StringComparison.Ordinal)) text=text.Substring(0,text.Length-1);
                     if (text.IndexOf('\r')>=0) throw new InvalidDataException("Invalid source line endings.");
-                    var parsed=LauncherRules.Parse(1,text.Split('\n'));
-                    Console.WriteLine("VALID UNSIGNED launcher source entries={0} (syntax only, not activated)",parsed.Count);
+                    var entries=text.Split('\n');
+                    int count=channel==RuleChannel.Profiles ? LauncherProfiles.Parse(1,entries).Count :
+                        LauncherRules.Parse(1,entries).Count;
+                    Console.WriteLine("VALID UNSIGNED {0} source entries={1} (syntax only, not activated)",channel,count);
                     return 0;
                 }
-                if (args[0]=="--online" || args[0]=="--online-launchers")
+                if (args[0].StartsWith("--online",StringComparison.Ordinal))
                 {
-                    var remote = launchers ? UpdateClient.FetchLaunchers(RuleDocument.Limit,CancellationToken.None,null) :
+                    var remote = channel==RuleChannel.Profiles ? UpdateClient.FetchProfiles(RuleDocument.Limit,CancellationToken.None,null) :
+                        channel==RuleChannel.Launchers ? UpdateClient.FetchLaunchers(RuleDocument.Limit,CancellationToken.None,null) :
                         UpdateClient.FetchRules(RuleDocument.Limit,CancellationToken.None,null);
                     if (!remote.SequenceEqual(bytes)) throw new InvalidDataException("Live rules differ from the signed file.");
                     bytes=remote;
                 }
-                var doc = launchers ? RuleDocument.VerifyLaunchers(bytes,FeedKey.Xml) : RuleDocument.Verify(bytes,FeedKey.Xml);
-                Console.WriteLine(launchers ? "PASS launchers L{0} entries={1} SHA256={2}" : "PASS rules R{0} entries={1} SHA256={2}",
-                    doc.Revision,launchers ? doc.Launchers.Count : doc.Rules.Count,doc.Digest);
+                var doc = RuleDocument.VerifyChannel(bytes,FeedKey.Xml,channel);
+                string name=channel==RuleChannel.Profiles ? "profiles P" : channel==RuleChannel.Launchers ? "launchers L" : "rules R";
+                Console.WriteLine("PASS {0}{1} entries={2} SHA256={3}",name,doc.Revision,doc.Count,doc.Digest);
                 return 0;
             }
             catch (Exception e) { Console.Error.WriteLine(e.Message); return 1; }

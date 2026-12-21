@@ -177,6 +177,12 @@ namespace LocalAceSwitch
             return FetchWithRetry(() => Fetch(address,limit,12,token,null),token,retry);
         }
 
+        internal static byte[] FetchProfiles(int limit, CancellationToken token, IProgress<int> retry)
+        {
+            var address = new Uri(Address,"profiles.txt");
+            return FetchWithRetry(() => Fetch(address,limit,12,token,null),token,retry);
+        }
+
         internal static ReleaseInfo Check(CancellationToken token)
         {
             return CheckWithRetry(token,null);
