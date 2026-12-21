@@ -10,7 +10,8 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     & .\Build.ps1
-    $checks = @('NvidiaTrialTests','NvidiaScaleTests','ScreenModeTests',
+    $checks = @('LoginBridgeTests','StretchLoginTests','UserDataTests',
+        'NvidiaTrialTests','NvidiaScaleTests','ScreenModeTests',
         'DisplayLaunchTests','DesktopGameTests','MonitorDeviceTests',
         'SetupResultTests','UpdateTests','RuleTests','BackupCatalogTests','SingleInstanceTests',
         'PauseTests','LoginPathTests','ComponentReportTests','ExitAssistTests','ExitWindowsTests','LauncherTrayTests','WeGameTests','DiagnosticsTests','RecoveryTests')
@@ -18,7 +19,9 @@ try {
         & ".\$check.exe"
         if ($LASTEXITCODE -ne 0) { throw "$check failed ($LASTEXITCODE)" }
     }
-    "PASS $($checks.Count) test suites"
+    & .\GameListTests.exe .\AceModeSwitch.exe
+    if ($LASTEXITCODE -ne 0) { throw "GameListTests failed ($LASTEXITCODE)" }
+    "PASS $($checks.Count + 1) test suites"
     if (!$Package) { return }
     $out = Join-Path $PSScriptRoot ('artifacts\' + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($out)

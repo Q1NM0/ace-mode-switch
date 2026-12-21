@@ -217,7 +217,7 @@ namespace LocalAceSwitch
             }
         }
 
-        private static bool Ready()
+        internal static bool Ready()
         {
             if (InstallLocation.PausePending) return false;
             using (var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
@@ -231,7 +231,7 @@ namespace LocalAceSwitch
             return true;
         }
 
-        private static bool AlreadyRunning(GameInfo game, string path)
+        internal static bool AlreadyRunning(GameInfo game, string path)
         {
             if (ValidAppId(game.SteamId))
             {
@@ -293,12 +293,16 @@ namespace LocalAceSwitch
                 // Rescan may take several seconds. Do not act on a stale sign-in request.
                 if (!Same.Equals(path, Resolve(selected)) || !Selected(id) || !Ready())
                     throw new Refused("检查期间启动设置已变化，本次登录未打开游戏。");
-                using (var started = Process.Start(new ProcessStartInfo(path)
-                {
-                    Arguments = steam ? "-applaunch " + selected.SteamId : "",
-                    WorkingDirectory = Path.GetDirectoryName(path),
-                    UseShellExecute = true
-                })) { }
+                StretchChoice.Open(id,delegate {
+                    if(!Same.Equals(path,Resolve(selected)) || !Selected(id) || !Ready() || AlreadyRunning(selected,path))
+                        throw new Refused("启动项已变化或游戏已打开。");
+                    using (var started = Process.Start(new ProcessStartInfo(path)
+                    {
+                        Arguments = steam ? "-applaunch " + selected.SteamId : "",
+                        WorkingDirectory = Path.GetDirectoryName(path),
+                        UseShellExecute = true
+                    })) { }
+                });
             }
         }
 

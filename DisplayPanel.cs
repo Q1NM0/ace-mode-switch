@@ -48,11 +48,20 @@ namespace LocalAceSwitch
             return ClientInfo.InSession("VALORANT-Win64-Shipping","VALORANT");
         }
 
-        // Only the explicit shortcut starts a timer. No login or mode change hook.
         private Window StretchWindow(string path)
         {
+            return StretchSheet(path,null);
+        }
+
+        private Window StretchSheet(string path,LoginStretchSession signIn)
+        {
+            bool login=signIn!=null;
+            bool watch=!login || signIn.Watchable;
+            var expiry=new DispatcherTimer { Interval=TimeSpan.FromSeconds(85) };
             var rows=new StackPanel();
-            var dialog=Sheet("4:3 拉伸","按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null);
+            var dialog=Sheet(login?"自启拉伸":"4:3 拉伸",login?
+                "将为「"+signIn.Game.Name+"」开启拉伸并临时禁用所选监视器。确认画面后启动游戏。":
+                "按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null);
             dialog.ShowInTaskbar=true;
             dialog.ResizeMode=ResizeMode.CanMinimize;
             var session=new DisplayLaunch(MonitorDevice.Set);
@@ -92,7 +101,7 @@ namespace LocalAceSwitch
             rows.Children.Add(info);
             var buttons=new WrapPanel();
             var launch=Command("拉伸并打开无畏契约",delegate {},true);
-            var manual=Command(path==null?"一键开启拉伸":"仅开启拉伸",delegate {},path==null);
+            var manual=Command(login?"拉伸并启动游戏":path==null?"一键开启拉伸":"仅开启拉伸",delegate {},path==null);
             var restoreButton=Command("恢复监视器",delegate {},true);
             launch.Margin=new Thickness(0,0,9,0);
             foreach(var b in new[]{launch,manual,restoreButton}) buttons.Children.Add(b);
@@ -103,7 +112,7 @@ namespace LocalAceSwitch
             var note=Line("",Muted);
             note.Margin=new Thickness(0,13,0,0);
             rows.Children.Add(note);
-            bool working=false, selecting=false;
+            bool working=false, selecting=false, finished=false;
             bool ready=state!=null && state.Saved==Mode.Ace && state.Driver=="运行中" && !state.Waiting;
             Func<MonitorItem> selectedDevice=()=> picker.SelectedItem==null ? null : (MonitorItem)((ComboBoxItem)picker.SelectedItem).Tag;
             Action render=delegate {
@@ -115,7 +124,7 @@ namespace LocalAceSwitch
                 bool active=session.Active;
                 bool disabled=active || (device!=null && device.Problem==22);
                 bool automatic=scale!=null && scale.Supported;
-                bool canBegin=!working && !active && device!=null && device.Problem==0 && mode!=null &&
+                bool canBegin=!finished && !working && !active && device!=null && device.Problem==0 && mode!=null &&
                     (automatic || approval.IsChecked==true);
                 approval.Visibility=automatic || disabled ? Visibility.Collapsed : Visibility.Visible;
                 approval.IsEnabled=!working;
@@ -127,19 +136,21 @@ namespace LocalAceSwitch
                     scaling.Text=automatic ? "全屏幕  ·  显示器缩放"+(scale.Original==1?"  ·  已匹配":"  ·  自动切换") :
                         "无法自动核对缩放，请先在显卡设置中选择全屏幕和显示器缩放。";
                 }
-                picker.IsEnabled=refreshList.IsEnabled=!active && !working;
+                refreshList.IsEnabled=!finished && !active && !working;
+                picker.IsEnabled=!login && refreshList.IsEnabled;
                 launch.Visibility=path!=null && !disabled ? Visibility.Visible : Visibility.Collapsed;
                 launch.IsEnabled=canBegin && ready;
-                manual.Visibility=disabled ? Visibility.Collapsed : Visibility.Visible;
+                manual.Visibility=disabled || finished ? Visibility.Collapsed : Visibility.Visible;
                 manual.IsEnabled=canBegin;
-                restoreButton.Visibility=disabled ? Visibility.Visible : Visibility.Collapsed;
+                restoreButton.Visibility=disabled && (!login || active) ? Visibility.Visible : Visibility.Collapsed;
                 restoreButton.IsEnabled=!working;
                 restoreButton.Content=active ? (session.MonitorPending ? "恢复原显示设置" : "重试恢复显示设置") : "恢复监视器";
                 note.Text=active && !session.MonitorPending ? "重试会重新核对原屏幕和显示设置，不会再次禁用监视器。" :
-                    active ? (session.Watching ?
+                    active ? (session.Watching && watch ?
                     "退出游戏后自动恢复。10 分钟内未检测到游戏也会恢复。":"使用完毕后点「恢复原显示设置」。")+
                     "可最小化此窗口，关闭窗口也会恢复。" :
-                    disabled ? "该设备已禁用。仅在你点击恢复时重新启用。":
+                    finished ? "请关闭窗口。可从游戏启动器手动启动。":
+                    disabled ? (login?"所选监视器已经禁用，本次不会更改设备。":"该设备已禁用。仅在你点击恢复时重新启用。"):
                     "屏幕可能闪烁。15 秒内未确认画面将自动恢复。"+
                     (path!=null && !ready ? "\n启动国服前，请先切到 ACE 模式并按提示重启。":"");
             };
@@ -163,11 +174,13 @@ namespace LocalAceSwitch
                         string suffix=items.Length>1 ? "  ·  "+item.Id.Substring(Math.Max(0,item.Id.Length-8)) : "";
                         var entry=new ComboBoxItem { Tag=item,Content=item.Name+suffix,ToolTip=item.Id };
                         picker.Items.Add(entry);
-                        if(previous!=null && String.Equals(previous.Id,item.Id,StringComparison.OrdinalIgnoreCase))
+                        if(login ? String.Equals(signIn.Device,item.Id,StringComparison.OrdinalIgnoreCase) :
+                            previous!=null && String.Equals(previous.Id,item.Id,StringComparison.OrdinalIgnoreCase))
                             picker.SelectedItem=entry;
                     }
-                    if(previous==null && items.Length==1) picker.SelectedIndex=0;
-                    report(items.Length==0 ? "没有找到已连接的监视器。":"请选择要操作的监视器。",false);
+                    if(!login && previous==null && items.Length==1) picker.SelectedIndex=0;
+                    report(login ? "未找到指定监视器，已暂停本次自启。连接后请刷新。" :
+                        items.Length==0 ? "没有找到已连接的监视器。":"请选择要操作的监视器。",login);
                 }
                 catch(Exception e) { report(e.Message,true); }
                 finally { selecting=false; }
@@ -198,10 +211,12 @@ namespace LocalAceSwitch
             refreshList.Click+=delegate { reload(); describe(); };
 
             Func<bool,bool,Task> change=async (restore,game)=>{
-                if(working) return;
+                if(working || (!restore && finished)) return;
                 var device=selectedDevice();
                 if(device==null) return;
+                bool dismiss=false;
                 working=true;
+                if(login) { expiry.Stop(); finished=true; }
                 timer.Stop();
                 render();
                 try
@@ -216,9 +231,16 @@ namespace LocalAceSwitch
                         describe();
                         if(mode!=null) report(!restoringSession ? "监视器已启用。" : session.ReEnabled ?
                             "监视器已重新启用，原显示设置已恢复。" : "原显示设置已恢复。",false);
+                        dismiss=login;
                         return;
                     }
-                    if(game)
+                    if(login)
+                    {
+                        if(!String.Equals(device.Id,signIn.Device,StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidOperationException("目标监视器已变化。");
+                        await Task.Run(()=>signIn.Verify());
+                    }
+                    else if(game)
                     {
                         if(!ready || ValorantRunning()) throw new InvalidOperationException("请先关闭游戏，确认 ACE 模式已就绪。");
                         await Task.Run(()=>DesktopGame.Check(path));
@@ -243,12 +265,14 @@ namespace LocalAceSwitch
                     }));
                     bool keep=KeepDisplay(dialog,display.Description);
                     Action open=game ? new Action(()=>DesktopGame.Open(path)) : null;
-                    if(session.Accept(keep,open))
+                    if(login && keep) report("请在 60 秒内完成游戏启动器授权。超时将尝试恢复画面，启动器仍可能打开。",false);
+                    bool accepted=login ? await Task.Run(()=>session.Accept(keep,signIn.Open)) : session.Accept(keep,open);
+                    if(accepted)
                     {
-                        report(display.Description+(game ? "  ·  等待游戏启动":"  ·  拉伸已开启"),false);
-                        if(game) timer.Start();
+                        report(display.Description+(game && watch ? "  ·  等待游戏启动":"  ·  拉伸已开启"),false);
+                        if(game && watch) timer.Start();
                     }
-                    else { reload(); describe(); if(mode!=null) report("已取消，原显示设置已恢复。",false); }
+                    else { dismiss=login; reload(); describe(); if(mode!=null) report("已取消，原显示设置已恢复。",false); }
                 }
                 catch(Exception e)
                 {
@@ -262,16 +286,22 @@ namespace LocalAceSwitch
                         session.MonitorPending ? "尚未确认监视器已重新启用。" : "";
                     report(prefix+e.Message,true);
                 }
-                finally { working=false; render(); }
+                finally
+                {
+                    if(login) LoginBridge.Cancel(signIn.Open);
+                    working=false;
+                    render();
+                    if(dismiss) dialog.Close();
+                }
             };
             launch.Click+=async delegate { await change(false,true); };
-            manual.Click+=async delegate { await change(false,false); };
+            manual.Click+=async delegate { await change(false,login); };
             restoreButton.Click+=async delegate { await change(true,false); };
             timer.Tick+=async delegate {
                 if(working || !session.Watching) return;
                 try
                 {
-                    bool running=ValorantRunning();
+                    bool running=login ? signIn.Running() : ValorantRunning();
                     if(running) report("游戏正在运行，退出游戏后自动恢复。",false);
                     if(session.Due(DateTime.UtcNow,running)) await change(true,false);
                 }
@@ -290,6 +320,18 @@ namespace LocalAceSwitch
                     render();
                 }
             };
+            if(login)
+            {
+                bool first=true;
+                expiry.Tick+=delegate { expiry.Stop(); if(!working && !session.Active) dialog.Close(); };
+                dialog.Closed+=delegate { expiry.Stop(); LoginBridge.Cancel(signIn.Open); };
+                dialog.ContentRendered+=async delegate {
+                    if(!first || finished || working) return;
+                    first=false;
+                    if(manual.IsEnabled && scale!=null && scale.Supported) await change(false,true);
+                    else expiry.Start();
+                };
+            }
             reload();
             describe();
             return dialog;

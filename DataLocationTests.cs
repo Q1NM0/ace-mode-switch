@@ -47,10 +47,12 @@ namespace LocalAceSwitch
             string sid = UserData.Sid;
             string other = "S-1-5-21-555-222-111-1234";
             byte[] backup = UserDataTests.Original();
+            const string monitor = @"DISPLAY\XYZ1234\4&19FB0C&0&UID1";
             var from = new AccountData(active,"",sid,() => new AccountData.Record {
                 Backup = backup, OnLaunch = false, Recent = new[] { "测试历史" }
-            });
+            }, ()=>true);
             from.Migrate();
+            from.WriteStretch("china",monitor);
             new AccountData(active,"",other,() => new AccountData.Record()).Migrate();
             string target = DataLocation.Suggested(Directory.CreateDirectory(Path.Combine(root,"新位置")).FullName);
             Check(DataLocation.Suggested(target) == target && Path.GetFileName(target) == DataLocation.Name,
@@ -65,7 +67,8 @@ namespace LocalAceSwitch
             Check(File.ReadAllText(existing) == "keep" && active == previous, "Existing files or path modified");
             DataLocation.Move(program,active,target,sid,delegate(string verified)
             {
-                Check(verified == target && File.Exists(Path.Combine(target,sid,"profile.bin")),
+                Check(verified == target && File.Exists(Path.Combine(target,sid,"profile.bin")) &&
+                    File.Exists(Path.Combine(target,sid,AccountData.StretchFile)),
                     "Pointer changed before copy completed");
                 active = verified;
             });
@@ -76,19 +79,35 @@ namespace LocalAceSwitch
                 ((SecurityIdentifier)rule.IdentityReference).IsWellKnown(WellKnownSidType.BuiltinUsersSid)) &&
                 (rule.FileSystemRights & (FileSystemRights.Write | FileSystemRights.Delete |
                     FileSystemRights.ChangePermissions)) != 0), "Ordinary user can overwrite protected profile");
+            var displayRights = File.GetAccessControl(Path.Combine(target,sid,AccountData.StretchFile))
+                .GetAccessRules(true,true,typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().ToArray();
+            Check(displayRights.Any(rule => ((SecurityIdentifier)rule.IdentityReference)
+                .IsWellKnown(WellKnownSidType.BuiltinUsersSid) && rule.AccessControlType==AccessControlType.Allow &&
+                (rule.FileSystemRights & FileSystemRights.Read)==FileSystemRights.Read),
+                "Normal sign-in helper cannot read stretch preference");
+            Check(!displayRights.Any(rule => rule.AccessControlType==AccessControlType.Allow &&
+                !((SecurityIdentifier)rule.IdentityReference).IsWellKnown(WellKnownSidType.BuiltinAdministratorsSid) &&
+                !((SecurityIdentifier)rule.IdentityReference).IsWellKnown(WellKnownSidType.LocalSystemSid) &&
+                (rule.FileSystemRights & (FileSystemRights.Write | FileSystemRights.Delete |
+                    FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership)) != 0),
+                "Ordinary user may edit stretch preference");
             Check(active == target && Directory.Exists(Path.Combine(previous,other)) &&
                 !Directory.Exists(Path.Combine(target,other)), "Another account was moved");
             var copy = new AccountData(active,previous,sid,() => { throw new InvalidOperationException("Legacy import"); });
             copy.Migrate();
             Check(copy.ReadBackup().SequenceEqual(backup) && copy.CheckOnLaunch == false &&
+                copy.ReadStretch().SequenceEqual(new[]{"china",monitor}) &&
                 copy.ReadRecent().Single() == "测试历史", "Post-move profile mismatch");
+            copy.WriteStretch(null,null);
             copy.WriteBackup(null);
             copy.WriteRecent(new string[0]);
             copy.CheckOnLaunch = true;
             copy.Migrate();
-            Check(copy.ReadBackup() == null && copy.ReadRecent().Length == 0 && copy.CheckOnLaunch == true,
+            Check(copy.ReadBackup() == null && copy.ReadRecent().Length == 0 && copy.CheckOnLaunch == true &&
+                copy.ReadStretch().Length==0,
                 "Post-move changes reverted on next start");
-            Check(from.ReadBackup().SequenceEqual(backup) && from.ReadRecent().Length == 1 && from.CheckOnLaunch == false,
+            Check(from.ReadBackup().SequenceEqual(backup) && from.ReadRecent().Length == 1 && from.CheckOnLaunch == false &&
+                from.ReadStretch().SequenceEqual(new[]{"china",monitor}),
                 "Changes reached original copy");
             var failed = Path.Combine(root,"提交失败");
             Rejected(() => DataLocation.Move(program,active,failed,sid,path => { throw new IOException("Simulated failure"); }));
@@ -109,6 +128,11 @@ namespace LocalAceSwitch
                 Exercise(root);
                 Console.WriteLine("Account location, ACL, isolation, verification and failed commit tests passed.");
                 return 0;
+            }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine(e.GetType().Name + " " + e.Message);
+                return 1;
             }
             finally
             {

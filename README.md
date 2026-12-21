@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日常使用和游戏前切换启动设置。点选模式可以先看变更清单，确认后才会应用。
 
-**[下载 4.21 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.21.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
+**[下载 4.22 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.22.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
 
 ## 开始使用
 
@@ -19,9 +19,15 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ### 按需使用 4:3 拉伸
 
-4.21 会等待显示设备重新连接，并复核同一块屏幕上的连续读数。如果 Windows 已恢复原分辨率和刷新率，就跳过重复设置。首页底栏也已为完整按钮预留空间。
+**4.22 新增自启拉伸，默认关闭。** 在「更多」→「游戏自启」→「自启拉伸」中勾选「游戏自启时开启 4:3 拉伸」，选择一款已通过本工具开启自启的游戏和一台监视器，再点「保存」。每个 Windows 账户可关联一款游戏。
 
-- 打开「更多」→「4:3 拉伸」，核对目标监视器。普通启动、切换模式和游戏自启都不会启用拉伸。
+- 下次登录 Windows，只有 ACE 模式就绪且选定的游戏自启仍有效时才会请求拉伸。请通过 Windows 授权，并在切换后 15 秒内确认画面。取消画面确认或超时会尝试还原并跳过本次游戏自启。启动器可能另行请求授权。
+- 日常模式、手动打开游戏以及其他自启项不会触发联动。指定监视器不可用时不会改用其他屏幕。使用共享启动器或由平台自行启动的游戏无法选择。
+- 无畏契约和受支持的 Steam 游戏退出后会尝试自动恢复，其他启动器请在使用结束后关闭拉伸窗口。关闭选项并保存即可恢复普通自启。
+
+**临时使用**
+
+- 打开「更多」→「4:3 拉伸」，核对目标监视器。单独切换模式不会启用拉伸。
 - 工具优先使用已有的 1568×1080，尽量保持当前刷新率。若当前档位不支持该尺寸，就选择不高于当前的最高可用档位。若缺少这一尺寸，支持的 NVIDIA 设备会尝试临时添加，退出后撤销。设备或驱动不支持时停止操作。
 - NVIDIA 用户可先在 NVIDIA App 中勾选「覆盖由游戏和程序设置的缩放模式」。该选项也会影响其他程序，工具会保留你的选择。支持自动缩放的驱动会收到「全屏幕 · 显示器」请求，工具会回读核对。实际缩放由驱动和显示器协同完成。若提示手动设置，请先记下原值，再在显卡设置中选择全屏缩放并确认。
 - 国服登录器通过核验后才显示快捷按钮。切到 ACE 模式并确认就绪后，点「拉伸并打开无畏契约」，确认画面正常，再从原登录器进入游戏。退出游戏或 10 分钟内未检测到游戏时，工具会尝试恢复。
@@ -87,13 +93,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ## 下载校验
 
-4.21 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
+4.22 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.21.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.22.0-x64.exe
 ```
 
-该版本 EXE 的 SHA-256 为 `8BED073DA2E13532B20563484FC47FD4662ADAB61701E7D36E40F4DE05BEBE91`。自行编译会生成新的包标识，文件哈希会不同。
+该版本 EXE 的 SHA-256 为 `8D317898F7B1400ADF4DBC767D0FB8F67EF92FBEAEC92F3BF3D248ABA15CC980`。自行编译会生成新的包标识，文件哈希会不同。
 
 ## 构建和测试
 
@@ -122,6 +128,7 @@ Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.21.0-x64.exe
 | [ExitAssist.cs](ExitAssist.cs)、[ExitWindows.cs](ExitWindows.cs)、[LauncherTray.cs](LauncherTray.cs)、[WeGameRegistration.cs](WeGameRegistration.cs) 和 [ExitPanel.cs](ExitPanel.cs) | 占用复查、窗口与托盘菜单核验、退出确认 |
 | [Engine.cs](Engine.cs) 和 [Plan.cs](Plan.cs) | 配置检查、变更预览和应用 |
 | [ModeLogin.cs](ModeLogin.cs) | 登录核对和游戏自启 |
+| [LoginStretchPanel.cs](LoginStretchPanel.cs) · [LoginBridge.cs](LoginBridge.cs) | 自启拉伸选项与登录确认 |
 | [BackupCenter.cs](BackupCenter.cs) 和 [BackupCatalog.cs](BackupCatalog.cs) | 备份界面和校验 |
 | [UpdateClient.cs](UpdateClient.cs) 和 [RuleClient.cs](RuleClient.cs) | 软件与三类独立规则更新 |
 | [share](share/) | 路径选择、安装向导、EXE 外层程序和打包检查 |

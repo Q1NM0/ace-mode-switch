@@ -59,6 +59,7 @@ namespace LocalAceSwitch
         private static void ConfirmCopy(AccountData original, AccountData copied)
         {
             if (original.CheckOnLaunch != copied.CheckOnLaunch ||
+                !original.ReadStretch().SequenceEqual(copied.ReadStretch()) ||
                 !(original.ReadBackup() ?? new byte[0]).SequenceEqual(copied.ReadBackup() ?? new byte[0]) ||
                 !original.ReadRecent().SequenceEqual(copied.ReadRecent()))
                 throw new IOException("数据校验失败，未切换位置。");
@@ -92,6 +93,7 @@ namespace LocalAceSwitch
                         var original = new AccountData(current, "", sid, NoLegacy);
                         original.ReadBackup();
                         original.ReadRecent();
+                        original.ReadStretch();
                         string stage = Path.Combine(Path.GetDirectoryName(target), ".ace-" + Path.GetRandomFileName());
                         RequireNew(stage);
                         Directory.CreateDirectory(stage, ProtectedRoot());
@@ -113,6 +115,7 @@ namespace LocalAceSwitch
                             {
                                 File.Delete(Path.Combine(account, "profile.bin"));
                                 File.Delete(Path.Combine(account, "recent.bin"));
+                                File.Delete(Path.Combine(account, AccountData.StretchFile));
                                 Directory.Delete(account);
                             }
                             Directory.Delete(stage);

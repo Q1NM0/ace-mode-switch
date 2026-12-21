@@ -18,8 +18,15 @@ namespace LocalAceSwitch
         [STAThread]
         private static void Main(string[] args)
         {
+            Action ticket=null;
             try
             {
+                if(args.Length>0 && args[0]=="--login-stretch")
+                {
+                    if(!LoginBridge.Valid(args)) return;
+                    ticket=LoginBridge.Connect(args);
+                    if(ticket==null) return;
+                }
                 var app = new Application();
                 using (var instance = new SingleInstance())
                 {
@@ -27,7 +34,16 @@ namespace LocalAceSwitch
                     if (!instance.TryEnter(delegate {
                         if (!app.Dispatcher.HasShutdownStarted)
                             app.Dispatcher.BeginInvoke(new Action(delegate { if (ui != null) ui.ShowExisting(); }));
-                    })) return;
+                    }))
+                    {
+                        if(ticket!=null)
+                        {
+                            LoginBridge.Cancel(ticket);
+                            MessageBox.Show("主窗口已打开，本次已跳过游戏自启。需要时请从「更多」打开「4:3 拉伸」。",
+                                "自启拉伸",MessageBoxButton.OK,MessageBoxImage.Information);
+                        }
+                        return;
+                    }
                     if (InstallLocation.IsInstalled)
                     {
                         try
@@ -44,7 +60,8 @@ namespace LocalAceSwitch
                         }
                     }
                     ui = new ModeWindow();
-                    ui.EnableUpdateCheck();
+                    if(ticket!=null) ui.PrepareStretchLogin(args[1],ticket);
+                    else ui.EnableUpdateCheck();
                     if (args.Length == 1 && args[0] == "--tray")
                     {
                         ui.EnableTray();
@@ -58,6 +75,7 @@ namespace LocalAceSwitch
                 MessageBox.Show("无法打开模式切换工具。\n\n" + error.GetBaseException().Message,
                     "ACE 模式切换", MessageBoxButton.OK, MessageBoxImage.Error);
             }
+            finally { if(ticket!=null) LoginBridge.Cancel(ticket); }
         }
     }
 
@@ -144,7 +162,10 @@ namespace LocalAceSwitch
             inspect.Click += async delegate { await Diagnose(); };
             Get<Button>("Backups").Click += delegate { if (!busy) ShowBackupCenter(); };
             restart.Click += async delegate { await RestartComputer(); };
-            Window.Loaded += async delegate { await RefreshView(); };
+            Window.Loaded += async delegate {
+                if(loginTicket==null) await RefreshView();
+                else await RunStretchLogin();
+            };
             Window.PreviewKeyDown += async delegate(object sender, KeyEventArgs e)
             {
                 if (busy) return;

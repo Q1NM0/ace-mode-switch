@@ -81,6 +81,10 @@ internal static class GameListTests
     private static void Totals(Window panel,int all,int enabled,int pending)
     {
         Layout(panel);
+        var stretch = Find<Button>(panel,"GameStretch");
+        bool installed = (bool)Model("InstallLocation").GetProperty("IsInstalled",Static).GetValue(null,null);
+        Check(stretch.IsVisible && stretch.ActualWidth>0 && stretch.IsEnabled==installed &&
+            ((string)stretch.Content).Contains("自启拉伸"),"Sign-in stretch entry missing or available before install");
         var expected = new[] { all,enabled,pending };
         var ids = new[] { "GameAll","GameEnabled","GamePending" };
         for (int i = 0; i < ids.Length; i++)
@@ -173,7 +177,7 @@ internal static class GameListTests
                 items.Add(Entry("异常示例",@"D:\Other",false,true));
                 items.Add(Entry(null,null,false,false));
                 Test(ui,items);
-                Console.WriteLine("PASS offline game filters, counts, no matches, reset, refresh, dark and narrow views");
+                Console.WriteLine("PASS game filters, sign-in stretch entry, counts, no matches, reset, refresh, dark and narrow views");
             }
             finally { main.Close(); app.Shutdown(); }
             return 0;

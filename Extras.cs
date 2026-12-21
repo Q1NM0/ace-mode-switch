@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{C0DEED60-6794-4432-8BDC-474362C22721}";
+        private const string ProductId = "{6E9B5A1F-12F8-4FAE-AA79-DE8E5172945B}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -277,6 +277,7 @@ namespace LocalAceSwitch
             clear.Padding = new Thickness(10,4,10,4);
             clear.BorderBrush = Brushes.Transparent;
             filters.Children.Add(clear);
+            AddLoginStretch(filters,sheet,entries);
             controls.Children.Add(filters);
             var page = (DockPanel)sheet.Content;
             var scroll = page.Children.OfType<ScrollViewer>().Single();
@@ -536,7 +537,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.21　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.22　·　升级时可分别选择程序和数据的位置。",items,null);
             items.Children.Add(Line("默认不在后台常驻",Ink,true));
             Note(items,"点 × 或「退出工具」会完全退出，已保存的模式继续生效。最小化会留在任务栏。",false);
             var hide = Command("本次收至托盘",delegate { action = "tray"; panel.Close(); });

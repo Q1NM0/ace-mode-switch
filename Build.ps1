@@ -3,16 +3,20 @@ $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
 $core = 'Plan.cs', 'LauncherPlan.cs', 'ClientInfo.cs','InstallLocation.cs','UserData.cs'
-$backend = $core + @('Engine.cs', 'StartupAudit.cs', 'IntegrityRuntime.cs', 'Version.cs', 'Baseline.cs','GameStartup.cs','GameCatalog.cs','GameEntry.cs','DuplicateCheck.cs','ComponentReport.cs','DriverResidue.cs','DiscoveryRules.cs','PausePlan.cs')
+$backend = $core + @('Engine.cs', 'StartupAudit.cs', 'IntegrityRuntime.cs', 'Version.cs', 'Baseline.cs','GameStartup.cs','GameCatalog.cs','GameEntry.cs','LoginBridge.cs','StretchChoice.cs','LoginStretchSession.cs','DuplicateCheck.cs','ComponentReport.cs','DriverResidue.cs','DiscoveryRules.cs','PausePlan.cs')
 $common = '/nologo', '/codepage:65001', '/warn:4', '/warnaserror+', '/optimize+', '/platform:x64',
     '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Security.dll','/r:System.Runtime.Serialization.dll'
 $wpf = "/lib:$framework\WPF", '/r:WindowsBase.dll', '/r:PresentationCore.dll', '/r:PresentationFramework.dll', '/r:System.Xaml.dll'
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    & $compiler @common /r:System.Windows.Forms.dll /target:winexe /main:LocalAceSwitch.ModeLogin /out:ModeLogin.exe /win32icon:AceSwitch.ico Version.cs ModeLogin.cs ClientInfo.cs StartupAudit.cs GameEntry.cs GameCatalog.cs InstallLocation.cs UserData.cs ComponentReport.cs DriverResidue.cs DiscoveryRules.cs
+    & $compiler @common /r:System.Windows.Forms.dll /target:winexe /main:LocalAceSwitch.ModeLogin /out:ModeLogin.exe /win32icon:AceSwitch.ico Version.cs ModeLogin.cs LoginBridge.cs StretchChoice.cs ClientInfo.cs StartupAudit.cs GameEntry.cs GameCatalog.cs InstallLocation.cs UserData.cs ComponentReport.cs DriverResidue.cs DiscoveryRules.cs
     if ($LASTEXITCODE) { throw 'Sign-in helper compilation failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.VerifyModes /out:VerifyModes.exe @backend VerifyModes.cs
     if ($LASTEXITCODE) { throw 'Verification build failed.' }
+    foreach ($part in 'LoginBridgeTests','StretchLoginTests') {
+        & $compiler @common /target:exe "/main:LocalAceSwitch.$part" "/out:$part.exe" @backend "$part.cs"
+        if ($LASTEXITCODE) { throw "$part compilation failed." }
+    }
     foreach ($part in 'DisplayLaunch','DesktopGame','MonitorDevice') {
         & $compiler @common /target:exe "/main:LocalAceSwitch.${part}Tests" "/out:${part}Tests.exe" @backend "$part.cs" "${part}Tests.cs"
         if ($LASTEXITCODE) { throw "$part test compilation failed." }
@@ -78,7 +82,7 @@ try {
     & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

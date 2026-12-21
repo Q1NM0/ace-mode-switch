@@ -34,7 +34,7 @@ $versions = foreach ($name in $executables) {
 }
 if ($versions[0] -ne $versions[1] -or $versions[0].Revision -ne 0) { throw '两份 EXE 的版本不一致或版本格式无效。' }
 $version = [version]$versions[0].ToString(3)
-if ($version -le [version]'4.20.0') { throw '4.20 已经公开发布，请先为下一版递增版本和 MSI ProductCode。' }
+if ($version -le [version]'4.21.0') { throw '4.21 已经公开发布，请先为下一版递增版本和 MSI ProductCode。' }
 $site = Join-Path $root 'ace-mode-updates'
 if (Test-Path -LiteralPath (Join-Path $site '.sites-checkout\.openai\hosting.json')) { $site = Join-Path $site '.sites-checkout' }
 $dist = Join-Path $site 'dist'

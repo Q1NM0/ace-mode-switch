@@ -49,6 +49,104 @@ namespace LocalAceSwitch
         {
             throw new InvalidOperationException("Unexpected fallback to old registry.");
         }
+        private const string Game = "0123456789abcdef0123456789abcdef";
+        private const string Screen = @"DISPLAY\XYZ1234\4&19FB0C&0&UID1";
+        private static void Denied(Action action)
+        {
+            try { action(); }
+            catch (UnauthorizedAccessException) { return; }
+            throw new InvalidOperationException("Sign-in helper modified the display preference");
+        }
+        private static byte[] StretchBytes(string sid, int version, string game, string monitor, bool extra)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream, Encoding.UTF8))
+            {
+                writer.Write((byte)version);
+                writer.Write(game);
+                writer.Write(monitor);
+                if (extra) writer.Write("unexpected");
+                writer.Flush();
+                return ProtectedData.Protect(stream.ToArray(), Encoding.UTF8.GetBytes("LocalAceSwitch.Stretch.v1|" + sid),
+                    DataProtectionScope.CurrentUser);
+            }
+        }
+        private static void Stretch(string root)
+        {
+            string sid = UserData.Sid;
+            string first = Directory.CreateDirectory(Path.Combine(root, "stretch")).FullName;
+            string second = Directory.CreateDirectory(Path.Combine(root, "moved")).FullName;
+            string folder = Path.Combine(first, sid);
+            string path = Path.Combine(folder, AccountData.StretchFile);
+            var original = Original();
+            var data = new AccountData(first, "", sid, () => new AccountData.Record {
+                Backup = original, OnLaunch = true, Recent = new[] { "不变" }
+            }, () => true);
+            var helper = new AccountData(first, "", sid, NoLegacy, () => false);
+            Check(helper.ReadStretch().Length == 0 && !Directory.Exists(folder), "Helper created initial account");
+            Blocked(() => data.WriteStretch(Game, Screen), "Preference write before migration");
+            data.Migrate();
+            byte[] profile = File.ReadAllBytes(Path.Combine(folder, "profile.bin"));
+            byte[] recent = File.ReadAllBytes(Path.Combine(folder, "recent.bin"));
+            Check(data.ReadStretch().Length == 0 && !File.Exists(path), "Old profile should default to off");
+            Denied(() => helper.WriteStretch(Game, Screen));
+            data.WriteStretch("china", Screen);
+            Check(helper.ReadStretch().SequenceEqual(new[]{"china",Screen}), "Ordinary helper read failed");
+            using (var token = WindowsIdentity.GetCurrent())
+                if (!new WindowsPrincipal(token).IsInRole(WindowsBuiltInRole.Administrator))
+                {
+                    var ordinary = new AccountData(first, "", sid, NoLegacy);
+                    Check(ordinary.ReadStretch().SequenceEqual(new[]{"china",Screen}), "Unelevated read failed");
+                    Denied(() => ordinary.WriteStretch(Game, Screen));
+                    Denied(() => ordinary.WriteStretch(null, null));
+                }
+            Denied(() => helper.WriteStretch(null, null));
+            Denied(() => helper.WriteStretch(Game, Screen));
+            foreach (var invalid in new[] { null, "", "CHINA", "china\n", Game.ToUpperInvariant(), Game.Substring(1), Game+"a", @"..\test" })
+                Blocked(() => data.WriteStretch(invalid, Screen), "Invalid game identity");
+            foreach (var invalid in new[] { null, "", @"\\.\DISPLAY1", @"DISPLAY\ABC", @"DISPLAY\ABC\",
+                @"DISPLAY\..\X", @"DISPLAY\ABC\..\X", @"DISPLAY\ABC\.bad", @"DISPLAY\ABC\X:ads",
+                @"DISPLAY\X\Y\Z", @"PCI\DISPLAY\ABC", @"DISPLAY\X\*", Screen+"\n", Screen+new string('X',200) })
+                Blocked(() => data.WriteStretch(Game, invalid), "Invalid display instance");
+            using (var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Blocked(() => data.WriteStretch(Game, Screen), "Locked preference overwritten");
+            Check(helper.ReadStretch().SequenceEqual(new[]{"china",Screen}) && !Directory.EnumerateFiles(folder,"*.tmp").Any(),
+                "Invalid edit changed a valid preference or left temporary files");
+            data.WriteStretch(Game, Screen);
+            Check(helper.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Second target did not replace first");
+            byte[] valid = File.ReadAllBytes(path);
+            foreach (var damaged in new[] { new byte[0], new byte[]{0,1,2}, new byte[4097], profile, recent,
+                StretchBytes(sid,2,Game,Screen,false), StretchBytes(sid,1,"bad",Screen,false),
+                StretchBytes(sid,1,Game,@"PCI\ABC\123",false), StretchBytes(sid,1,Game,Screen,true),
+                StretchBytes("S-1-5-21-111-222-333-1234",1,Game,Screen,false) })
+            {
+                File.WriteAllBytes(path, damaged);
+                Blocked(() => helper.ReadStretch(), "Corrupt or cross-account preference accepted");
+                data.Migrate();
+                Check(data.ReadBackup().SequenceEqual(original) && data.ReadRecent().Single()=="不变" &&
+                    data.CheckOnLaunch==true && File.ReadAllBytes(path).SequenceEqual(damaged), "Optional corruption touched profile");
+            }
+            var copy = new AccountData(second, first, sid, NoLegacy, () => true);
+            Blocked(copy.Migrate, "Corruption did not stop directory copy");
+            Check(!Directory.EnumerateFileSystemEntries(second).Any(), "Broken migration published");
+            data.WriteStretch(null,null);
+            Check(!File.Exists(path) && helper.ReadStretch().Length==0,"Explicit clear of corrupt preference");
+            File.WriteAllBytes(path, valid);
+            Check(copy.ReadStretch().Length==0,"Enabled auto-start from stale location before migration");
+            copy.Migrate();
+            Check(copy.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Location migration dropped preference");
+            copy.WriteStretch(null,null);
+            copy.Migrate();
+            Check(copy.ReadStretch().Length==0 && data.ReadStretch().SequenceEqual(new[]{Game,Screen}),
+                "Clearing new location reached old copy or resurrected");
+            Check(profile.SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"profile.bin"))) &&
+                recent.SequenceEqual(File.ReadAllBytes(Path.Combine(folder,"recent.bin"))), "Independent records changed");
+            var returned = new AccountData(first,second,sid,NoLegacy,()=>true);
+            returned.Migrate();
+            Check(returned.ReadStretch().Length==0 && returned.ReadBackup().SequenceEqual(original),
+                "Reused location resurrected a cleared target");
+            Console.WriteLine("Stretch preference validation, helper restrictions, corruption, isolation and relocation passed.");
+        }
         private static void CheckFeedbackRights(AccountData data, string folder, string sid)
         {
             string feedback = Path.Combine(folder, "recent.bin");
@@ -151,6 +249,7 @@ namespace LocalAceSwitch
             try
             {
                 Exercise(root);
+                Stretch(root);
                 Console.WriteLine("User data migration, isolation, safe writes, clear and corruption tests passed.");
                 return 0;
             }

@@ -405,6 +405,60 @@ internal static class CheckInstalledUI
         }
         finally { sheet.Close(); }
     }
+    private static void PreviewSignIn(object ui,object entries,string prefix)
+    {
+        // Use the installed scan with a fresh in-memory preference. No parent
+        // save handler, no ShowDialog result and no button invocation.
+        var method=ui.GetType().GetMethod("LoginOptions",Private);
+        var sheet=(Window)method.Invoke(ui,new object[]{entries,new string[0],null});
+        PreviewWindow(sheet,prefix+"-signin-options",delegate(Window view)
+        {
+            var enable=(CheckBox)view.FindName("LoginOptIn");
+            var games=(ComboBox)view.FindName("LoginGame");
+            var screens=(ComboBox)view.FindName("LoginScreen");
+            var save=(Button)view.FindName("LoginSave");
+            var status=view.FindName("LoginStatus") as TextBlock;
+            Require(enable.IsVisible && enable.IsEnabled && enable.IsChecked==false &&
+                !games.IsEnabled && !screens.IsEnabled && save.IsVisible && save.IsEnabled,
+                "New sign-in stretch preference must be off");
+            Require(ShowsText(view,"ACE 模式") && ShowsText(view,"15 秒"),"Missing sign-in confirmation notice");
+            Require(games.SelectedIndex==(games.Items.Count==1 ? 0 : -1) &&
+                screens.SelectedIndex==(screens.Items.Count==1 ? 0 : -1),"Ambiguous choice was preselected");
+            var key=ui.GetType().Assembly.GetType("LocalAceSwitch.LoginStretchSession",true)
+                .GetMethod("Key",BindingFlags.Static|BindingFlags.NonPublic);
+            var eligible=((IEnumerable)entries).Cast<object>().Where(x=>key.Invoke(null,new[]{x})!=null);
+            Require(games.Items.Cast<ComboBoxItem>().Select(x=>x.Tag).SequenceEqual(eligible),
+                "Eligible sign-in games differ from installed startup list");
+            Require(screens.Items.Cast<ComboBoxItem>().All(x=>(int)Field(x.Tag,"Problem")==0),
+                "Disabled display offered in sign-in options");
+            enable.IsChecked=true;
+            Require(games.IsEnabled && screens.IsEnabled,"Opt-in did not enable selectors");
+            if(games.Items.Count>0) games.SelectedIndex=0;
+            // Prefer a usable display on multi-screen machines. A missing game,
+            // monitor or supported mode must leave the option unsavable.
+            for(int i=0;games.SelectedIndex>=0 && i<screens.Items.Count && !save.IsEnabled;i++) screens.SelectedIndex=i;
+            Capture(view,prefix+"-signin-preview",1);
+            bool pair=games.SelectedIndex>=0 && screens.SelectedIndex>=0;
+            bool preview=save.IsEnabled;
+            Require(!preview || (pair && ShowsText(view,"1568") && ShowsText(view,"1080") &&
+                ShowsText(view,"Hz")),"Incomplete sign-in preview was accepted");
+            Require(status!=null && status.IsVisible && !String.IsNullOrWhiteSpace(status.Text) &&
+                preview==(pair && status.Text.Contains("1568") && status.Text.Contains("Hz") &&
+                status.Text.Contains("恢复")),"Unexpected sign-in preview or missing reason");
+            if(games.Items.Count==0) Require(!preview && ShowsText(view,"游戏自启"),"No eligible game guidance");
+            int selected=games.SelectedIndex;
+            games.SelectedIndex=-1;
+            Require(!save.IsEnabled,"Cleared game left sign-in save enabled");
+            screens.SelectedIndex=-1;
+            games.SelectedIndex=selected;
+            Require(!save.IsEnabled,"Cleared monitor left sign-in save enabled");
+            games.SelectedIndex=-1;
+            enable.IsChecked=false;
+            Require(save.IsEnabled && !games.IsEnabled && !screens.IsEnabled,"Cannot disable an unavailable pairing");
+            Console.WriteLine("PASS sign-in options default off, {0} eligible, {1} screens, preview {2}, no save",
+                games.Items.Count,screens.Items.Count,preview ? "ready" : "unavailable");
+        });
+    }
     private static bool ShowsText(DependencyObject visual, string words, Color? color = null)
     {
         var text = visual as TextBlock;
@@ -712,6 +766,7 @@ internal static class CheckInstalledUI
             var method = asm.GetType("LocalAceSwitch.GameStartup",true).GetMethod("Scan", BindingFlags.Static | BindingFlags.NonPublic);
             var entries = method.Invoke(null,new object[] {null});
             PreviewWindow((Window)type.GetMethod("GamesWindow",Private).Invoke(ui,new[]{entries}),prefix + "-games");
+            PreviewSignIn(ui,entries,prefix);
             Console.WriteLine("PASS game list renders without launching a client");
             Console.WriteLine("PASS current saved state and daily preview");
             china.IsChecked = true;

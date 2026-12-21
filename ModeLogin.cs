@@ -96,12 +96,17 @@ namespace LocalAceSwitch
                 if (ServiceState("ACE-BOOT") != ServiceControllerStatus.Running)
                     throw new InvalidOperationException("ACE-BOOT 驱动尚未运行。请打开「ACE 模式切换」核对状态并重启电脑。");
                 if (ClientInfo.InSession("aclos-launcher", "无畏契约登录器", "AclosGameProxy") || !IsSelected(path) || InstallLocation.PausePending) return;
-                using (Process started = Process.Start(new ProcessStartInfo(path)
-                {
-                    // ACLOS has a vendor requireAdministrator manifest. Windows handles consent.
-                    UseShellExecute = true,
-                    WorkingDirectory = Path.GetDirectoryName(path)
-                })) { }
+                StretchChoice.Open("china",delegate {
+                    if(!IsSelected(path) || !Names.Equals(path,ClientInfo.InstalledPath()) || !GameEntry.Ready() ||
+                        ClientInfo.InSession("aclos-launcher","无畏契约登录器","AclosGameProxy","VALORANT","VALORANT-Win64-Shipping"))
+                        throw new InvalidOperationException("登录器已启动或自启配置已变化。");
+                    using (Process started = Process.Start(new ProcessStartInfo(path)
+                    {
+                        // ACLOS has a vendor requireAdministrator manifest. Windows handles consent.
+                        UseShellExecute = true,
+                        WorkingDirectory = Path.GetDirectoryName(path)
+                    })) { }
+                });
             }
         }
 

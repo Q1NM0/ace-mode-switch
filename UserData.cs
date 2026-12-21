@@ -5,6 +5,7 @@ using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace LocalAceSwitch
@@ -86,20 +87,31 @@ namespace LocalAceSwitch
         private static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         private static readonly byte[] BackupPurpose = Encoding.ASCII.GetBytes("LocalAceSwitch.Profile.v1");
         private const string Profile = "profile.bin", Recent = "recent.bin";
+        internal const string StretchFile = "stretch.bin";
         private readonly string root, previous, sid;
         private readonly Func<Record> legacy;
-        private readonly byte[] profilePurpose, recentPurpose;
+        private readonly Func<bool> mayWriteStretch;
+        private readonly byte[] profilePurpose, recentPurpose, stretchPurpose;
         private string Folder { get { return Path.Combine(root, sid); } }
+        private string PreviousFolder { get { return previous.Length == 0 ? null : FindFolder(previous); } }
 
-        internal AccountData(string folder, string oldFolder, string account, Func<Record> readLegacy)
+        internal AccountData(string folder, string oldFolder, string account, Func<Record> readLegacy,
+            Func<bool> canManageDisplay = null)
         {
             root = Normalize(folder);
             previous = String.IsNullOrEmpty(oldFolder) ? "" : Normalize(oldFolder);
             if (String.Equals(root, previous, StringComparison.OrdinalIgnoreCase)) previous = "";
             sid = new SecurityIdentifier(account).Value;
             legacy = readLegacy;
+            mayWriteStretch = canManageDisplay ?? Elevated;
             profilePurpose = Utf8.GetBytes("LocalAceSwitch.Account.v1|" + sid);
             recentPurpose = Utf8.GetBytes("LocalAceSwitch.Recent.v1|" + sid);
+            stretchPurpose = Utf8.GetBytes("LocalAceSwitch.Stretch.v1|" + sid);
+        }
+        private static bool Elevated()
+        {
+            using (var id = WindowsIdentity.GetCurrent())
+                return new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
         }
         private static string Normalize(string path)
         {
@@ -179,7 +191,11 @@ namespace LocalAceSwitch
                 writer.Flush();
                 bytes = ProtectedData.Protect(stream.ToArray(), profilePurpose, DataProtectionScope.CurrentUser);
             }
-            string path = Path.Combine(folder, Profile);
+            Publish(folder, Profile, bytes, replace);
+        }
+        private static void Publish(string folder, string name, byte[] bytes, bool replace)
+        {
+            string path = Path.Combine(folder, name);
             string temp = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
@@ -192,6 +208,72 @@ namespace LocalAceSwitch
                 else File.Move(temp, path);
             }
             finally { File.Delete(temp); }
+        }
+        // A single optional, SID-bound record, separate from profile.bin and
+        // the helper-writable feedback file. Old installations default to off.
+        private static void ValidateStretch(string game, string monitor)
+        {
+            if (game == null || game.Length > 32 ||
+                !Regex.IsMatch(game, @"\A(?:china|[0-9a-f]{32})\z", RegexOptions.CultureInvariant) ||
+                monitor == null || monitor.Length >= 200 || monitor.Contains("..") ||
+                monitor.Contains(@"\.") || monitor.Contains(@".\") || monitor.EndsWith(".", StringComparison.Ordinal) ||
+                !Regex.IsMatch(monitor, @"\ADISPLAY\\[A-Za-z0-9_&.-]+\\[A-Za-z0-9_&.-]+\z", RegexOptions.CultureInvariant))
+                throw new InvalidDataException("游戏或监视器标识无效，请重新选择拉伸联动。");
+        }
+        private static bool HasStretch(string folder)
+        {
+            try { CheckPath(Path.Combine(folder, StretchFile), false); return true; }
+            catch (FileNotFoundException) { CheckPath(folder, true); return false; }
+        }
+        private string[] LoadStretch(string folder)
+        {
+            if (folder == null || !HasStretch(folder)) return new string[0];
+            using (var reader = Open(Path.Combine(folder, StretchFile), stretchPurpose, 4096))
+            {
+                if (reader.ReadByte() != 1) throw new InvalidDataException("拉伸联动配置版本不受支持。");
+                string game = reader.ReadString(), monitor = reader.ReadString();
+                if (reader.BaseStream.Position != reader.BaseStream.Length)
+                    throw new InvalidDataException("拉伸联动配置格式异常。");
+                ValidateStretch(game, monitor);
+                return new[] { game, monitor };
+            }
+        }
+        private void SaveStretch(string folder, string[] pair)
+        {
+            bool exists = HasStretch(folder);
+            if (!exists && pair.Length == 0) return;
+            if (!mayWriteStretch()) throw new UnauthorizedAccessException("请在主程序中修改拉伸联动。");
+            if (pair.Length == 0)
+            {
+                File.Delete(Path.Combine(folder, StretchFile));
+                return;
+            }
+            ValidateStretch(pair[0], pair[1]);
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream, Utf8))
+            {
+                writer.Write((byte)1);
+                writer.Write(pair[0]);
+                writer.Write(pair[1]);
+                writer.Flush();
+                Publish(folder, StretchFile, ProtectedData.Protect(stream.ToArray(), stretchPurpose,
+                    DataProtectionScope.CurrentUser), exists);
+            }
+        }
+        internal string[] ReadStretch()
+        {
+            // A helper must never re-enable an old choice from a previous path.
+            lock (ProfileGate) return LoadStretch(FindFolder(root));
+        }
+        internal void WriteStretch(string gameId, string monitorId)
+        {
+            lock (ProfileGate)
+            {
+                var folder = FindFolder(root);
+                if (folder == null) throw new IOException("请先打开主程序迁移账户数据。");
+                CheckPath(Path.Combine(folder, Profile), false);
+                SaveStretch(folder, gameId == null && monitorId == null ? new string[0] : new[] { gameId, monitorId });
+            }
         }
         private static string[] Filter(string[] rows)
         {
@@ -238,9 +320,8 @@ namespace LocalAceSwitch
                 File.SetAccessControl(file, acl);
             }
         }
-        private Record Source()
+        private Record Source(string folder)
         {
-            string folder = previous.Length == 0 ? null : FindFolder(previous);
             if (folder == null)
             {
                 Record record = legacy();
@@ -265,19 +346,22 @@ namespace LocalAceSwitch
                 // imported, the old directory is never consulted for that move again.
                 if (String.Equals(current.Source, previous, StringComparison.OrdinalIgnoreCase))
                     return;
-                string old = previous.Length == 0 ? null : FindFolder(previous);
+                string old = PreviousFolder;
                 if (old != null)
                 {
                     current = ReadPrevious(old);
+                    SaveStretch(existing, LoadStretch(old));
                     SaveRecent(existing, current.Recent, false);
                 }
                 current.Source = previous;
                 Save(existing, current, true);
                 return;
             }
-            // Stage and verify both files before publishing the account directory.
+            // Stage and verify all files before publishing the account directory.
             // Its presence is the durable migration marker, even after a clear.
-            var initial = Source();
+            string prior = PreviousFolder;
+            var initial = Source(prior);
+            var stretch = LoadStretch(prior);
             initial.Source = previous;
             string stage = Path.Combine(root, "." + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
@@ -285,8 +369,10 @@ namespace LocalAceSwitch
             {
                 Save(stage, initial, false);
                 SaveRecent(stage, initial.Recent, true);
+                SaveStretch(stage, stretch);
                 var saved = Load(stage);
                 if (saved.OnLaunch != initial.OnLaunch ||
+                    !LoadStretch(stage).SequenceEqual(stretch) ||
                     !(saved.Backup ?? new byte[0]).SequenceEqual(initial.Backup ?? new byte[0]) ||
                     !LoadRecent(stage).SequenceEqual(Filter(initial.Recent)))
                     throw new IOException("新账户数据校验失败。");
@@ -296,6 +382,7 @@ namespace LocalAceSwitch
             {
                 File.Delete(Path.Combine(stage, Profile));
                 File.Delete(Path.Combine(stage, Recent));
+                File.Delete(Path.Combine(stage, StretchFile));
                 Directory.Delete(stage);
                 throw;
             }
@@ -303,7 +390,7 @@ namespace LocalAceSwitch
         private Record Read()
         {
             string folder = FindFolder(root);
-            return folder == null ? Source() : Load(folder);
+            return folder == null ? Source(PreviousFolder) : Load(folder);
         }
         private Record Writable()
         {
@@ -337,7 +424,7 @@ namespace LocalAceSwitch
         internal string[] ReadRecent()
         {
             string folder = FindFolder(root);
-            return folder == null ? Filter(Source().Recent) : LoadRecent(folder);
+            return folder == null ? Filter(Source(PreviousFolder).Recent) : LoadRecent(folder);
         }
         internal void WriteRecent(string[] rows)
         {
