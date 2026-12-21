@@ -77,24 +77,50 @@ namespace LocalAceSwitch
         private static bool Confirm(Backend backend,Node before,int expected)
         {
             // Re-enumerate, never infer success from the API return code.
+            int consecutive=0;
             for(int i=0;i<Tries;i++)
             {
                 if (i!=0) backend.Wait();
-                if (Find(backend,before.Id,before).Problem==expected) return true;
+                try
+                {
+                    var node=Find(backend,before.Id,before);
+                    consecutive=node.Problem==expected ? consecutive+1 : 0;
+                    if(consecutive>=(expected==0 ? 2 : 1)) return true;
+                }
+                catch(InvalidOperationException)
+                {
+                    if(expected!=0) throw;
+                    // An enabled monitor may briefly disappear while Windows
+                    // rebuilds the desktop. Only re-read the original instance.
+                    consecutive=0;
+                }
             }
             return false;
         }
-        private static bool Restore(Backend backend,Node before)
+        private static bool UndoDisable(Backend backend,Node before)
         {
             try
             {
                 var current=Find(backend,before.Id,before);
-                if (current.Problem==before.Problem) return true;
-                // No forced retries and no fallback to a similarly named screen.
-                backend.Request(current,before.Problem==0);
-                return Confirm(backend,before,before.Problem);
+                if(current.Problem==Disabled) backend.Request(current,true);
+                return Confirm(backend,before,0);
             }
             catch(Exception) { return false; }
+        }
+        private static void RequireEnabled(Backend backend,Node before,uint result)
+        {
+            if(Confirm(backend,before,0)) return;
+            string code=result==0 ? "" : "（Windows 代码 0x"+result.ToString("X")+"）";
+            throw new InvalidOperationException("未能确认原监视器已启用"+code+"。请重新连接后重试，或在设备管理器中手动检查。");
+        }
+        internal static void VerifyEnabled(string id)
+        {
+            lock(Gate) VerifyEnabledOn(new Windows(),id);
+        }
+        internal static void VerifyEnabledOn(Backend backend,string id)
+        {
+            if(!ValidId(id)) throw new InvalidOperationException("请选择列表中的监视器。");
+            RequireEnabled(backend,Find(backend,id,null),0);
         }
         internal static bool Set(string id,bool enabled)
         {
@@ -113,21 +139,29 @@ namespace LocalAceSwitch
         {
             if (!ValidId(id)) throw new InvalidOperationException("请选择列表中的监视器。");
             var before=Find(backend,id,null);
-            int desired=enabled ? 0 : Disabled;
-            if (before.Problem==desired) return false;
+            if(enabled)
+            {
+                // Enabling is itself recovery. Even a failing API call may
+                // have succeeded, so never issue a compensating disable.
+                var current=before.Problem==Disabled ? Find(backend,id,before) : before;
+                bool requested=current.Problem==Disabled;
+                RequireEnabled(backend,before,requested ? backend.Request(current,true) : 0u);
+                return requested;
+            }
+            if (before.Problem==Disabled) return false;
             var now=Find(backend,id,before);
-            if (now.Problem==desired) return false;
+            if (now.Problem==Disabled) return false;
             // Request validates the live node once more. A preflight exception
             // must not trigger an inverse write for somebody else's change.
-            uint result=backend.Request(now,enabled);
+            uint result=backend.Request(now,false);
             if (result==0)
             {
-                try { if (Confirm(backend,before,desired)) return true; }
+                try { if (Confirm(backend,before,Disabled)) return true; }
                 catch (InvalidOperationException) { /* Check identity again before restoring. */ }
             }
             string reason=result==0 ? "无法确认监视器状态。" :
                 "Windows 未完成监视器切换（代码 0x"+result.ToString("X")+"）。";
-            throw new InvalidOperationException(reason+(Restore(backend,before) ?
+            throw new InvalidOperationException(reason+(UndoDisable(backend,before) ?
                 "已确认监视器处于原状态。" : "无法确认是否恢复，请在设备管理器中手动检查该监视器。"));
         }
 

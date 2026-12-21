@@ -180,17 +180,17 @@ namespace LocalAceSwitch
                 plan.RestorePending(null);
             }
         }
-        internal static string VerifiedName(string monitor,string link,Mode original)
+        internal static string VerifiedName(string monitor,string link,Mode original,bool persistent=false)
         {
-            return VerifiedNameOn(new Windows(),monitor,link,original);
+            return VerifiedNameOn(new Windows(),monitor,link,original,persistent);
         }
-        internal static string VerifiedNameOn(Backend api,string monitor,string link,Mode original)
+        internal static string VerifiedNameOn(Backend api,string monitor,string link,Mode original,bool persistent=false)
         {
             lock(Gate)
             {
-                var saved=new ScreenMode(api,monitor,link,original,original);
+                var saved=new ScreenMode(api,monitor,link,original,original) { persistent=persistent };
                 if(!saved.RecoveryRead().Matches(original))
-                    throw new InvalidOperationException("屏幕未保持原显示模式，已暂停恢复缩放。");
+                    throw new InvalidOperationException("未确认原分辨率和刷新率已恢复，请核对显示设置后重试。");
                 return saved.DeviceName;
             }
         }

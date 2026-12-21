@@ -109,14 +109,14 @@ namespace LocalAceSwitch
             stuck.Change=(x,active)=>0;
             Refused(stuck,Display);
             Require(stuck.Calls.Count==1 && stuck.Waits>0 && stuck.Waits<50,"timeout");
-            foreach(bool priorActive in new[]{false,true})
-            {
-                var partial=new Fake {Target=Screen(priorActive ? 0 : 22)};
-                partial.Change=(x,active)=>{x.Target.Problem=active ? 0 : 22;return x.Calls.Count==1 ? 1u : 0u;};
-                Refused(partial,Display,!priorActive);
-                Require(partial.Calls.SequenceEqual(new[]{!priorActive,priorActive}) &&
-                    partial.Target.Problem==(priorActive ? 0 : 22),"undo failed transition");
-            }
+            var partial=new Fake();
+            partial.Change=(x,active)=>{x.Target.Problem=active ? 0 : 22;return x.Calls.Count==1 ? 1u : 0u;};
+            Refused(partial,Display);
+            Require(partial.Calls.SequenceEqual(new[]{false,true}) && partial.Target.Problem==0,"undo failed disable");
+            var recovered=new Fake { Target=Screen(22),Change=partial.Change };
+            Require(Mon.SetOn(recovered,Display,true) && recovered.Target.Problem==0 && recovered.Waits>0 &&
+                recovered.Calls.SequenceEqual(new[]{true}),"enabled despite error: verify, never disable again");
+            Require(!Mon.SetOn(recovered,Display,true) && recovered.Calls.Count==1,"retry without another write");
             var unplugged=new Fake();
             unplugged.Change=(x,active)=>{x.Target.Present=false;return 0;};
             Refused(unplugged,Display);
@@ -124,7 +124,45 @@ namespace LocalAceSwitch
             var broken=new Fake();
             broken.Change=(x,active)=>{x.Target.Problem=22;return 1;};
             Require(Refused(broken,Display).Contains("手动") && broken.Calls.Count==2,"explicit unresolved recovery");
-            Console.WriteLine("PASS delayed state, bounded verification, rollback in both directions and unplug handling (mock)");
+            Console.WriteLine("PASS delayed state, failed disable rollback, verified enable without inverse writes (mock)");
+        }
+        private static void Recovery()
+        {
+            var reconnect=new Fake { Target=Screen(22) };
+            reconnect.OnRead=x=>{
+                if(x.Calls.Count==0) return;
+                x.Target.Present=x.Waits!=0;
+                x.Target.Problem=x.Waits==2 ? 22 : 0;
+            };
+            Require(Mon.SetOn(reconnect,Display,true) && reconnect.Waits>=4 && reconnect.Waits<=15 &&
+                reconnect.Calls.SequenceEqual(new[]{true}),"lost route then two consecutive enabled readings");
+            foreach(string reason in new[]{"unplug","duplicate","replacement","unstable","driver","failed"})
+            {
+                var f=new Fake { Target=Screen(22) };
+                f.OnRead=x=>{
+                    if(x.Calls.Count==0) return;
+                    if(reason=="unplug") x.Target.Present=false;
+                    if(reason=="duplicate" && x.Others.Count==0) x.Others.Add(Screen());
+                    if(reason=="replacement") x.Target.Instance=5;
+                    if(reason=="unstable") x.Target.Problem=x.Waits%2==0 ? 0 : 22;
+                    if(reason=="driver") x.Target.Problem=31;
+                };
+                if(reason=="failed") f.Change=(x,enabled)=>1;
+                string error=Refused(f,Display,true);
+                Require(f.Calls.SequenceEqual(new[]{true}) && f.Waits>0 && f.Waits<=15,"one enable only "+reason);
+                if(reason=="failed") Require(error.Contains("0x1"),"keep Windows error when unresolved");
+                f.OnRead=null;
+                f.Target=Screen();
+                f.Others.Clear();
+                Require(!Mon.SetOn(f,Display,true) && f.Calls.Count==1,"retry after recovery "+reason);
+            }
+            var verify=new Fake();
+            Mon.VerifyEnabledOn(verify,Display.ToLowerInvariant());
+            Require(verify.Calls.Count==0 && verify.Waits>0,"read-only final confirmation");
+            verify.Target.Problem=22;
+            try { Mon.VerifyEnabledOn(verify,Display); throw new Exception("unverified monitor accepted"); }
+            catch(InvalidOperationException) { Require(verify.Calls.Count==0,"final check cannot enable or disable"); }
+            Console.WriteLine("PASS reconnect, unstable status, identity refusal, safe retry and read-only final monitor check (mock)");
         }
         internal static int Main(string[] args)
         {
@@ -139,7 +177,7 @@ namespace LocalAceSwitch
                     return 0;
                 }
                 if(args.Length!=0) return 2;
-                Select(); Reject(); Verify();
+                Select(); Reject(); Verify(); Recovery();
                 return 0;
             }
             catch(Exception ex){Console.Error.WriteLine(ex.Message); return 1;}

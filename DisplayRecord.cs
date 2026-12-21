@@ -12,7 +12,7 @@ using DisplayMode=LocalAceSwitch.ScreenMode.Mode;
 
 namespace LocalAceSwitch
 {
-    // A single manual restore point, separate from preferences. No monitor API
+    // A single restore point, separate from preferences. No monitor API
     // is invoked when reading, saving or removing this record.
     internal sealed class DisplayRecord
     {

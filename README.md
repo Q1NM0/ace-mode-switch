@@ -2,7 +2,7 @@
 
 Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日常使用和游戏前切换启动设置。点选模式可以先看变更清单，确认后才会应用。
 
-**[下载 4.23 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.23.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
+**[下载 4.24 离线安装程序（EXE）](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/ACE-Mode-Switch-4.24.0-x64.exe)** · [更新站和校验值](https://ace-mode-updates.mighty-cream-5687.chatgpt.site/) · [构建和测试](#构建和测试)
 
 ## 开始使用
 
@@ -19,12 +19,14 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ### 按需使用 4:3 拉伸
 
-**4.23 可以在切换到 ACE 模式时直接开启拉伸。** 这项选择默认关闭，按 Windows 账户记住。再次切换时可以取消勾选。
+**4.24 在切回日常模式时自动恢复显示设置。** 切到 ACE 模式时可以直接开启拉伸。拉伸默认关闭，按 Windows 账户记住，下次切换时可以取消勾选。
 
 1. 点「切换到 ACE 模式」，在确认页勾选「应用 ACE 模式时开启 4:3 拉伸」。有多台显示器时请选择目标监视器。
 2. 点「确认应用」。工具会先保存原设置，再切换分辨率、匹配受支持的 NVIDIA 缩放并禁用所选监视器。请在 15 秒内确认画面，取消、超时或切换失败会尝试回滚。
 3. 确认后保存模式，按需重启。游戏自启开关保持不变。此选择取代原有游戏自启拉伸，登录时无需再次开启拉伸。
-4. 用完重新打开工具，在首页点「恢复显示设置」。先重新启用原监视器，再恢复分辨率、刷新率和本次更改的缩放。成功后自动清除记录。退出游戏不会自动恢复，工具无需留在后台。
+4. 用完选择「切换到日常模式」。确认页会列出原显示设置。保存成功后，工具会重新启用上次由它禁用的监视器，再恢复分辨率、刷新率和工具改过的 NVIDIA 缩放。核对成功后清除恢复记录，保留下次切换的拉伸选择。
+
+没有恢复记录、取消切换或模式保存失败时，工具不会执行自动恢复。若只想结束拉伸，可随时在首页点「恢复显示设置」。退出游戏不会自动恢复，工具无需留在后台。
 
 **重启提醒**　切换时拉伸要求系统已经列出可保存的 1568×1080。工具请求 Windows [保存当前用户的显示模式](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-changedisplaysettingsexw)及[跨重启保留设备禁用状态](https://learn.microsoft.com/windows/win32/api/cfgmgr32/nf-cfgmgr32-cm_disable_devnode)。系统或驱动可能重置设置，重启也可能出现黑屏。15 秒保护仅覆盖当次切换。如重启后持续黑屏，可参考[微软的空白屏幕排查指南](https://support.microsoft.com/zh-cn/windows/hardware/display-graphics/troubleshooting-blank-screens-in-windows)，进入安全模式后在设备管理器「监视器」下启用对应设备。
 
@@ -33,7 +35,7 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 - 「更多」→「游戏自启」→「自启拉伸」仍可改为随指定游戏自启时再拉伸。登录时需 Windows 授权和画面确认，选择此方式会替代切换时拉伸。
 - 「更多」→「4:3 拉伸」可以手动开启。使用已有模式时，确认并保存恢复记录后工具自动退出。若仅支持 NVIDIA 临时试用，请保持窗口开启，用完先恢复再关闭。
 - 工具优先匹配当前刷新率，不会主动升频。NVIDIA 用户可自行核对「覆盖由游戏和程序设置的缩放模式」。无法自动核对缩放时，请先在显卡设置里选好全屏幕和显示器缩放。
-- 保留了恢复记录时，可从「更多」→「拉伸与恢复」重试。找不到原设备或发现显示设置已被手动更改时，请先自行核对，不要贸然清除记录。
+- 如果显示恢复失败，已保存的日常模式保持不变。可从首页重试，工具会在执行重启前再次检查。找不到原设备或发现显示设置已被手动更改时，请先自行核对，不要贸然清除记录。
 
 1568×1080 为拉伸方案使用的分辨率，和严格 4:3 的比例不同。实际结果取决于设备、显卡驱动和游戏内设置。可查阅 [NVIDIA 控制面板缩放说明](https://www.nvidia.com/content/Control-Panel-Help/vLatest/zh-cn/mergedProjects/nvdspCHS/Adjust_Desktop_Size_and_Position_-_Windows_Vista_and_Later.htm) 和 [NVIDIA 显示控制接口](https://docs.nvidia.com/nvapi/group__dispcontrol.html)。
 
@@ -95,13 +97,13 @@ Windows 10 / 11 x64 上的桌面工具，用于查看 ACE 运行状态，在日�
 
 ## 下载校验
 
-4.23 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
+4.24 的公开安装包还没有 Windows 发布者签名。请从上面的更新站获取文件，并在下载目录运行以下命令。
 
 ```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.23.0-x64.exe
+Get-FileHash -Algorithm SHA256 -LiteralPath .\ACE-Mode-Switch-4.24.0-x64.exe
 ```
 
-该版本 EXE 的 SHA-256 为 `6221C14D60DE34C1633B47321B8AEACC3DBBE79F3CB66E56805A68F759BD920A`。自行编译会生成新的包标识，文件哈希会不同。
+该版本 EXE 的 SHA-256 为 `D66959342DD6A4B1E6A512128C8043D9F0C2FE0E4D6B12FE19C251D5D2AFCB06`。自行编译会生成新的包标识，文件哈希会不同。
 
 ## 构建和测试
 

@@ -422,6 +422,22 @@ internal static class CheckInstalledUI
             Require(undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
                 (string)undo.Content=="恢复显示设置" && ShowsText(main,"已保留拉伸"),"Recovery action hidden");
             Capture(main,prefix+"-retained",1);
+            var daily=Enum.Parse(type.Assembly.GetType("LocalAceSwitch.Mode",true),"Daily");
+            var plan=Field(Field(ui,"state"),"Daily");
+            var review=type.GetMethod("ApplyWindow",Private);
+            Put(record,"Enable",true); Put(record,"Scale",3);
+            Put(ui,"savedDisplay",record);
+            PreviewWindow((Window)review.Invoke(ui,new[]{daily,plan}),prefix+"-daily-restore",delegate(Window sheet)
+            {
+                Require(ShowsText(sheet,"自动启用原监视器") && ShowsText(sheet,"1920 × 1080") &&
+                    ShowsText(sheet,"720 Hz 和原缩放"),"Missing daily recovery preview");
+            });
+            Put(ui,"savedDisplay",null);
+            Put(ui,"displayProblem",null);
+            PreviewWindow((Window)review.Invoke(ui,new[]{daily,plan}),prefix+"-daily-plain",delegate(Window sheet)
+            {
+                Require(!ShowsText(sheet,"原监视器") && !ShowsText(sheet,"原缩放"),"No record should offer no recovery");
+            });
             PreviewWindow((Window)type.GetMethod("RecoverySheet",Private).Invoke(ui,new object[]{record,null}),
                 prefix+"-restore-panel",delegate(Window popup)
             {

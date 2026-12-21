@@ -8,6 +8,18 @@ namespace LocalAceSwitch
         private static void Assert(bool condition) { if(!condition) throw new Exception("Display recovery sequence"); }
         private static void Main()
         {
+            int saved=0,recovered=0;
+            Action commit=()=>saved++;
+            Action recover=()=>{ Assert(saved==3); recovered++; };
+            Assert(RetainedDisplay.Commit(false,commit,recover)==null && recovered==0);
+            Assert(RetainedDisplay.Commit(true,commit,null)==null && recovered==0);
+            var faultOnSave=new InvalidOperationException("mode");
+            try { RetainedDisplay.Commit(true,()=>{throw faultOnSave;},recover); Assert(false); }
+            catch(InvalidOperationException e) { Assert(e==faultOnSave && recovered==0); }
+            Assert(RetainedDisplay.Commit(true,commit,recover)==null && recovered==1);
+            var faultOnRestore=new InvalidOperationException("display");
+            Assert(RetainedDisplay.Commit(true,commit,()=>{throw faultOnRestore;})==faultOnRestore && saved==4);
+            Console.WriteLine("PASS daily only, after commit, optional record, mode and display failures distinguished");
             foreach(var fault in new[]{"none","monitor","display","scale","delete"})
             {
                 bool failed=false;

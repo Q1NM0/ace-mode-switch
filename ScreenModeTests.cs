@@ -280,6 +280,10 @@ namespace LocalAceSwitch
             plan.Restore();
             var original=Value(144,2560,1440);
             Require(f.Persists==2 && f.Now.Matches(original) && f.Saved.Matches(original),"manual persistent rollback");
+            Require(Display.VerifiedNameOn(f,Id,"link2",original,true)==Name,"final persistent check");
+            f.Saved=Value();
+            Refused(()=>Display.VerifiedNameOn(f,Id,"link2",original,true));
+            Require(Display.VerifiedNameOn(f,Id,"link2",original)==Name && f.Persists==2,"temporary ignores stored mode");
             foreach(bool changedDesktop in new[]{false,true})
             foreach(bool changedSaved in new[]{false,true})
             {

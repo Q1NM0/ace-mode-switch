@@ -49,9 +49,10 @@ namespace LocalAceSwitch
                     else ScreenMode.RestoreSaved(saved.Monitor,saved.Link,saved.Original,saved.Target);
                 },
                 saved.Scale==0 ? null : new Action(()=>NvidiaScale.RestoreSaved(
-                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original),saved.Scale)),
+                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent),saved.Scale)),
                 delegate {
-                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original);
+                    if(saved.Enable) MonitorDevice.VerifyEnabled(saved.Monitor);
+                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent);
                     saved.Delete();
                 });
         }

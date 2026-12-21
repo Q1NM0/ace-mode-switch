@@ -580,6 +580,11 @@ namespace LocalAceSwitch
                 ? "将通过 Windows 启动设置暂停已核实的 ACE 驱动、服务和托盘的后续启动。游戏自启选择会保留。"
                 : "将恢复 ACE 启动设置。预启动驱动随系统加载，游戏按「游戏自启」中的选择启动。", Ink));
             if(!pause) OfferStretch(rows,choice);
+            else if(savedDisplay!=null)
+                Note(rows,"保存后自动"+(savedDisplay.Enable?"启用原监视器，":"")+"恢复 "+savedDisplay.Original+
+                    (savedDisplay.Scale!=0?" 和原缩放。":"。"),false);
+            else if(displayProblem!=null)
+                Note(rows,"无法读取上次拉伸记录。保存后请在首页核对显示设置。",true);
             Note(rows, "不同版本的组件可能不同。无法确认的组件保持不变，已运行的组件不会被强制停止。", false);
             if (plan.CoverageWarning) Note(rows, "部分项目无法核实，已跳过。可在「故障诊断」中查看详情。", true);
             if (plan.MissingNotice != null) Note(rows,plan.MissingNotice,false);
@@ -616,6 +621,10 @@ namespace LocalAceSwitch
                 finally { if(!closed) SetBusy(false); }
                 if(closed || selected!=target || approved!=Current || !CanApply) return;
             }
+            if(target==Mode.Daily) RefreshDisplayRecord();
+            // Use exactly the restore point described in the confirmation.
+            var restore=target==Mode.Daily ? savedDisplay : null;
+            string restoreError=target==Mode.Daily ? displayProblem : null;
             if (ConfirmMode(target,approved,choice).ShowDialog()!=true || closed) return;
             applying = true;
             SetBusy(true);
@@ -633,11 +642,16 @@ namespace LocalAceSwitch
                 }
                 if(result==null)
                 {
-                    SetMessage("正在复核预览、备份并保存启动配置…",false);
+                    SetMessage(restore==null ? "正在复核预览、备份并保存启动配置…" : "正在保存日常模式并恢复显示设置…",false);
                     Action saveOption=choice!=null && (stretch || choice.Changed) ? new Action(choice.Save) : null;
-                    await Task.Run(() => Engine.Apply(target,approved,saveOption));
+                    Action recover=restore==null ? null : new Action(()=>RecoverDisplay(restore));
+                    var issue=await Task.Run(()=>RetainedDisplay.Commit(target==Mode.Daily,
+                        ()=>Engine.Apply(target,approved,saveOption),recover));
                     committed=true;
-                    if(stretch) result="已开启拉伸，重启后无需再点工具。用完请回到首页恢复。";
+                    if(issue!=null) restoreError=issue.Message;
+                    if(restoreError!=null) result="日常模式已保存，显示设置尚未确认恢复。请在首页核对后重试。";
+                    else if(restore!=null) result="日常模式已保存，显示设置已恢复　"+restore.Original;
+                    else if(stretch) result="已开启拉伸。切回日常模式时自动恢复，也可在首页提前恢复。";
                 }
             }
             catch (Exception e)
@@ -655,6 +669,11 @@ namespace LocalAceSwitch
                 if(!committed && result!=null && !result.StartsWith("已取消",StringComparison.Ordinal))
                     MessageBox.Show(Window,result,"未能应用模式",MessageBoxButton.OK,MessageBoxImage.Warning);
                 await RefreshView(result);
+                if(!closed && committed && restoreError!=null)
+                {
+                    SetMessage(result,true);
+                    MessageBox.Show(Window,result+"\n\n"+restoreError,"请核对显示设置",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
             }
         }
 
@@ -863,7 +882,7 @@ namespace LocalAceSwitch
         private async Task RestartComputer()
         {
             if (busy || !CanRestart) return;
-            if(RefreshDisplayRecord() && (savedDisplay==null || !savedDisplay.Persistent))
+            if(RefreshDisplayRecord() && (state.Saved!=Mode.Ace || savedDisplay==null || !savedDisplay.Persistent))
             {
                 if(MessageBox.Show(Window,"上次拉伸仍有恢复记录。为避免带着禁用的监视器重启，先恢复显示设置吗？恢复后会再请你确认重启。",
                     "重启前恢复画面",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes) return;
