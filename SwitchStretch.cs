@@ -88,7 +88,8 @@ namespace LocalAceSwitch
             internal bool Selected;
             internal DisplayPreferences Preferences=new DisplayPreferences();
             internal string Game;
-            internal bool Start;
+            internal bool Start,DisplayOnly,Temporary;
+            internal string Title;
             internal Action<GamePreset> SelectPreset;
             internal bool HasPreset { get { return Game!=null && Monitor!=null; } }
             internal GamePreset Last(string game)
@@ -136,17 +137,19 @@ namespace LocalAceSwitch
                     !UserData.Current.ReadStretch().SequenceEqual(Previous))
                     throw new InvalidOperationException("监视器或拉伸选择已变化，请重新确认。");
                 var scale=Scale;
-                Display.Preflight(true,scale);
+                if(!DisplayOnly && Temporary && Previous.Length==2 && Previous[0]!="switch")
+                    throw new InvalidOperationException("已有游戏自启拉伸，请先关闭该联动。");
+                Display.Preflight(!DisplayOnly,scale);
                 scale.VerifyBeforeApply(ManualApproved);
                 var record=new DisplayRecord {Monitor=Display.MonitorId,Link=Display.Link,Original=Display.OriginalMode,
                     Target=Display.TargetMode,Scale=scale.Supported && scale.Original!=1 ? scale.Original:0,
-                    Enable=true,Persistent=true};
-                // Make a recoverable record before either persistent change.
+                    Enable=true,Persistent=!DisplayOnly,Scheme=DisplayRecord.Label(Title)};
+                // Prepare recovery before modifying any display setting.
                 record.Save();
                 recovery=record;
-                session=new DisplayLaunch((id,on)=>on?MonitorDevice.Set(id,true):MonitorDevice.DisableForRestart(id));
+                session=new DisplayLaunch((id,on)=>on || DisplayOnly ? MonitorDevice.Set(id,on) : MonitorDevice.DisableForRestart(id));
                 session.Begin(Monitor.Id,delegate {
-                    Display.ApplyPersistent();
+                    if(DisplayOnly) Display.Apply(); else Display.ApplyPersistent();
                     Display.VerifyApplied();
                     scale.Apply();
                     Display.VerifyApplied();
@@ -181,13 +184,14 @@ namespace LocalAceSwitch
                     data.Resolution(Monitor.Id)!=Sizes.Previous ||
                     !MonitorDevice.List().Any(x=>x.Id==Monitor.Id && x.Problem==22)))
                     throw new InvalidOperationException("无法确认目标监视器的状态，已取消切换。");
+                if(Temporary) return;
                 if(HasPreset)
                 {
                     string size=Selected ? Display.TargetMode.Resolution :
                         Preferred(Monitor.Id) ?? data.Resolution(Monitor.Id);
-                    data.SavePreset(Preferences,new GamePreset(Game,Monitor.Id,size,Selected,Start));
+                    data.SavePreset(Preferences,new GamePreset(Game,Monitor.Id,size,Selected,Start),DisplayOnly);
                 }
-                else if(Changed) data.WriteStretch(Selected?"switch":null,Selected?Monitor.Id:null,
+                else if(!DisplayOnly && Changed) data.WriteStretch(Selected?"switch":null,Selected?Monitor.Id:null,
                     Selected?Display.TargetMode.Resolution:null);
             }
         }
@@ -198,7 +202,7 @@ namespace LocalAceSwitch
             choice.Sizes=new ResolutionPicker { Preferred=choice.Preferred };
             var toggle=new CheckBox {
                 Name="LinkStretch", IsChecked=choice.Selected, Margin=new Thickness(0,0,0,4), Foreground=Ink,
-                Content=Line("切换时开启 4:3 拉伸",Ink,true)
+                Content=Line(choice.DisplayOnly?"4:3 拉伸":"切换时开启 4:3 拉伸",Ink,true)
             };
             var box=new StackPanel();
             box.Children.Add(toggle);
@@ -217,20 +221,47 @@ namespace LocalAceSwitch
             var manual=new CheckBox { Name="SwitchScaleApproval",Content="已手动设置全屏缩放",Foreground=Ink,
                 Visibility=Visibility.Collapsed, Margin=new Thickness(0,5,0,5) };
             bool linked=choice.Previous.Length==2 && choice.Previous[0]!="switch";
-            var note=Line("将禁用所选监视器，重启后可能黑屏。15 秒内未确认画面将回滚。"+
+            var note=Line(choice.DisplayOnly ? "将临时禁用监视器。15 秒内未确认将回滚，重启前请恢复。" :
+                "将禁用所选监视器，重启后可能黑屏。15 秒内未确认画面将回滚。"+
                 (linked?"将替代游戏自启拉伸，保留游戏自启。":""),Alert);
+            var temporary=new CheckBox {Name="OnlyThisTime",Content="仅本次生效",Foreground=Ink,
+                IsChecked=choice.Temporary, VerticalContentAlignment=VerticalAlignment.Center,
+                Margin=new Thickness(0,7,0,0),ToolTip="不覆盖常用拉伸选择和分辨率。关闭工具后仍需手动恢复或切回日常模式。"};
+            var hint=Line("",Muted);
+            hint.Margin=new Thickness(0,4,0,0);
             box.Children.Add(picker);
             box.Children.Add(choice.Sizes.Box);
             box.Children.Add(screen);
             box.Children.Add(status);
             box.Children.Add(manual);
             box.Children.Add(note);
+            box.Children.Add(temporary);
+            box.Children.Add(hint);
             Action validate=delegate {
                 choice.ManualApproved=manual.IsChecked==true && manual.Visibility==Visibility.Visible;
                 bool ready=choice.Display!=null && choice.Scale!=null && (choice.Scale.Supported || choice.ManualApproved);
                 choice.Description=ready ? choice.Display.Description : null;
-                if(choice.Confirm!=null) choice.Confirm.IsEnabled=!choice.Selected || ready;
+                bool noGame=choice.DisplayOnly && !choice.HasPreset;
+                temporary.IsEnabled=!noGame;
+                choice.Temporary=noGame || temporary.IsChecked==true;
+                if(noGame && temporary.IsChecked!=true) temporary.IsChecked=true;
+                bool conflict=choice.Selected && !choice.DisplayOnly && linked && choice.Temporary;
+                bool saveNative=choice.DisplayOnly && !choice.Selected && !choice.Temporary;
+                hint.Text=conflict ? "已设置登录时拉伸。请取消「仅本次生效」或先关闭原联动。" :
+                    choice.DisplayOnly ? (choice.Temporary ? (choice.Selected ? "不改常用方案。用完请恢复显示设置。" : "未启用拉伸，当前画面不变。") :
+                        "记住该游戏的显示选择，保留登录和自启设置。") :
+                    choice.Temporary ? "不覆盖常用拉伸设置。游戏自启仍按上方选择保存。" : "";
+                hint.Visibility=hint.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
+                hint.Foreground=conflict?Alert:Muted;
+                if(choice.Confirm!=null)
+                {
+                    choice.Confirm.IsEnabled=!conflict && (choice.Selected ? ready : !choice.DisplayOnly || saveNative);
+                    if(choice.DisplayOnly)
+                        choice.Confirm.Content=choice.Selected ? "应用拉伸" : saveNative ? "记住原生显示" : "已是原生显示";
+                }
             };
+            temporary.Checked+=delegate {validate();};
+            temporary.Unchecked+=delegate {validate();};
             manual.Checked+=delegate { validate(); };
             manual.Unchecked+=delegate { validate(); };
             choice.Render=delegate {
@@ -243,7 +274,7 @@ namespace LocalAceSwitch
                 picker.Visibility=choice.Selected && (choice.Screens.Length>1 || m==null && choice.Screens.Length>0)
                     ? Visibility.Visible:Visibility.Collapsed;
                 note.Visibility=choice.Selected?Visibility.Visible:Visibility.Collapsed;
-                screen.Visibility=choice.Selected || linked?Visibility.Visible:Visibility.Collapsed;
+                screen.Visibility=choice.Selected || (linked && !choice.DisplayOnly)?Visibility.Visible:Visibility.Collapsed;
                 if(!choice.Selected && linked)
                 {
                     screen.Foreground=Muted;
@@ -259,7 +290,8 @@ namespace LocalAceSwitch
                     {
                         var display=choice.Sizes.Resolve(m.Id,true);
                         var scale=NvidiaScale.ForDisplay(display.DeviceName);
-                        status.Text=display.Preflight(true,scale);
+                        if(display.IsTrial) throw new InvalidOperationException("此分辨率仅供临时试用，请从「更多」打开 4:3 拉伸。");
+                        status.Text=display.Preflight(!choice.DisplayOnly,scale);
                         status.Foreground=scale.Supported?Ink:Alert;
                         status.Visibility=Visibility.Visible;
                         choice.Display=display;

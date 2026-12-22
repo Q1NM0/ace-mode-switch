@@ -70,7 +70,7 @@ namespace LocalAceSetup
             Panel header = Area(layout, "Header", 0, 0, width, headerHeight, Color.White);
             header.Paint += PaintHeader;
             int offset = U(compact ? 9 : 0);
-            LabelAt(header, "ACE 模式切换  4.29", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
+            LabelAt(header, "ACE 模式切换  4.30", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
             LabelAt(header, "开始前预检空间、权限、临时目录和旧版安装。", U(79), U(46) - offset, width - U(92), U(24), Font, Muted).Name = "Preflight";
             if (width >= U(530))
             {

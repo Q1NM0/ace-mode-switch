@@ -161,11 +161,13 @@ namespace LocalAceSwitch
             AddRulePanel(panel,content);
             var export=Command("导出分享包",delegate {});
             export.Name="ExportShare";
-            export.ToolTip="下载最新版 EXE、三份规则和安装说明，不含本机配置。";
+            export.ToolTip="下载最新版 EXE、两份发布清单、三份规则和安装说明，不含本机配置。";
             var packageRow=new WrapPanel();
             export.Margin=new Thickness(0,0,8,0);
             packageRow.Children.Add(export);
-            packageRow.Children.Add(ShareImport(panel));
+            bool writingPackage=false;
+            var import=ShareImport(panel,()=>writingPackage);
+            packageRow.Children.Add(import);
             if(panel.Width>=488)
             {
                 DockPanel.SetDock(packageRow,Dock.Right);
@@ -235,7 +237,7 @@ namespace LocalAceSwitch
             if (available != null) display(available);
             export.Click+=async delegate
             {
-                if(running || done || closed || busy || applying) return;
+                if(running || done || closed || busy || applying || manualRules) return;
                 var picker=new SaveFileDialog { Filter="离线分享包 (*.zip)|*.zip",DefaultExt=".zip",
                     FileName="ACE-Mode-Switch-Setup.zip", Title="保存最新版分享包",AddExtension=true,
                     OverwritePrompt=false, CheckPathExists=true };
@@ -248,8 +250,8 @@ namespace LocalAceSwitch
                     exportInfo.Foreground=Alert;
                     return;
                 }
-                running=true;
-                action.IsEnabled=recheck.IsEnabled=export.IsEnabled=false;
+                running=writingPackage=true;
+                action.IsEnabled=recheck.IsEnabled=export.IsEnabled=import.IsEnabled=false;
                 close.Content="取消";
                 exportInfo.Foreground=Muted;
                 exportInfo.Text="正在下载并核对最新版安装包及三份规则…";
@@ -274,7 +276,8 @@ namespace LocalAceSwitch
                 }
                 finally
                 {
-                    running=false;
+                    running=writingPackage=false;
+                    if(notifyRules!=null) notifyRules();
                     if(done) stop.Dispose();
                     else
                     {
@@ -285,7 +288,7 @@ namespace LocalAceSwitch
             };
             recheck.Click += delegate
             {
-                if (running || done || closed || busy || applying) return;
+                if (running || done || closed || busy || applying || manualRules) return;
                 verified = null;
                 release = null;
                 recheck.Visibility = Visibility.Collapsed;
@@ -294,8 +297,10 @@ namespace LocalAceSwitch
             };
             action.Click += async delegate
             {
-                if (running || done || closed || busy || applying) return;
+                if (running || done || closed || busy || applying || manualRules) return;
                 running = true;
+                writingPackage=release!=null;
+                if(writingPackage) import.IsEnabled=false;
                 export.IsEnabled=false;
                 action.IsEnabled = false;
                 recheck.IsEnabled = false;
@@ -372,7 +377,8 @@ namespace LocalAceSwitch
                 }
                 finally
                 {
-                    running = false;
+                    running = writingPackage = false;
+                    if(notifyRules!=null) notifyRules();
                     if (done) stop.Dispose();
                     else
                     {

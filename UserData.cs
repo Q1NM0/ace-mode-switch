@@ -469,7 +469,7 @@ namespace LocalAceSwitch
                 SaveStretch(folder,old);
             }
         }
-        internal void SavePreset(DisplayPreferences expected,GamePreset preset)
+        internal void SavePreset(DisplayPreferences expected,GamePreset preset,bool displayOnly=false)
         {
             lock(ProfileGate)
             {
@@ -480,10 +480,20 @@ namespace LocalAceSwitch
                 CheckPath(Path.Combine(folder,Profile),false);
                 var state=LoadStretch(folder);
                 if(!state.SequenceEqual(expected)) throw new IOException("游戏配置已变化，请重新确认。");
-                var active=ActivePair(state.Devices);
-                if(preset.Stretch) active=new[]{"switch",preset.Monitor};
-                else if(active.Length==2 && active[0]=="switch") active=new string[0];
-                state.Devices=WithSize(active,state.Devices,preset.Monitor,preset.Stretch?preset.Size:null);
+                if(displayOnly)
+                {
+                    // Display shortcuts never supersede a sign-in or mode-switch link.
+                    var old=state.Presets.FirstOrDefault(p=>p.Matches(preset.Game,preset.Monitor));
+                    if(old.Game!=null)
+                        preset=new GamePreset(preset.Game,preset.Monitor,preset.Size,preset.Stretch,old.Start);
+                }
+                else
+                {
+                    var active=ActivePair(state.Devices);
+                    if(preset.Stretch) active=new[]{"switch",preset.Monitor};
+                    else if(active.Length==2 && active[0]=="switch") active=new string[0];
+                    state.Devices=WithSize(active,state.Devices,preset.Monitor,preset.Stretch?preset.Size:null);
+                }
                 state.Presets=new[]{preset}.Concat(state.Presets.Where(p=>!p.Matches(preset.Game,preset.Monitor))).Take(64).ToArray();
                 if(!state.SequenceEqual(expected)) SaveStretch(folder,state);
             }

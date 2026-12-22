@@ -6,13 +6,13 @@ using System.Threading;
 namespace LocalAceSwitch
 {
     // Both kernel objects are confined to this logon session and account.
-    // The sole notification is a semaphore pulse. There is no message payload.
+    // Only distinct activation and recovery prompts are sent. There is no message payload.
     internal sealed class SingleInstance : IDisposable
     {
         private readonly string scope;
         private readonly object lifecycle = new object();
         private Mutex gate;
-        private Semaphore wake;
+        private Semaphore wake, recovery;
         private ManualResetEvent stop;
         private Thread listener;
         private bool attempted;
@@ -38,8 +38,10 @@ namespace LocalAceSwitch
             return true;
         }
 
-        internal bool TryEnter(Action activate)
+        internal bool TryEnter(Action activate) { return TryEnter(activate,activate,false); }
+        internal bool TryEnter(Action activate,Action promptRecovery,bool requestRecovery)
         {
+            if(promptRecovery==null) throw new ArgumentNullException("promptRecovery");
             if (activate == null) throw new ArgumentNullException("activate");
             lock (lifecycle)
             {
@@ -79,12 +81,25 @@ namespace LocalAceSwitch
                     {
                         // A wake object without the matching gate is unrelated.
                         if (freshGate || !PrivateTo(wake.GetAccessControl(),user)) return true;
-                        try { wake.Release(); }
+                        Semaphore signal=wake;
+                        if(requestRecovery)
+                        {
+                            try
+                            {
+                                recovery=Semaphore.OpenExisting(prefix+".Recovery",SemaphoreRights.ReadPermissions|SemaphoreRights.Modify);
+                                if(PrivateTo(recovery.GetAccessControl(),user)) signal=recovery;
+                            }
+                            catch(Exception) { } // A pre-4.30 owner can only show the window.
+                        }
+                        try { signal.Release(); }
                         catch (SemaphoreFullException) { } // Activation is already queued.
                         return false;
                     }
+                    bool newSignal;
+                    recovery=new Semaphore(0,1,prefix+".Recovery",out newSignal,wakeAcl);
+                    if(!newSignal) { recovery.Dispose(); recovery=null; }
                     stop = new ManualResetEvent(false);
-                    listener = new Thread(new ThreadStart(delegate { Listen(activate); }))
+                    listener = new Thread(new ThreadStart(delegate { Listen(activate,promptRecovery); }))
                     {
                         IsBackground = true, Name = "ACE window activation"
                     };
@@ -102,6 +117,7 @@ namespace LocalAceSwitch
                 {
                     if (!primary)
                     {
+                        if (recovery!=null) recovery.Dispose();
                         if (wake != null) wake.Dispose();
                         if (stop != null) stop.Dispose();
                         listener = null;
@@ -112,14 +128,16 @@ namespace LocalAceSwitch
             }
         }
 
-        private void Listen(Action activate)
+        private void Listen(Action activate,Action promptRecovery)
         {
-            var handles = new WaitHandle[] { stop, wake };
+            var handles = recovery==null ? new WaitHandle[] { stop,wake } : new WaitHandle[] { stop,wake,recovery };
             try
             {
-                while (!disposed && WaitHandle.WaitAny(handles) == 1 && !disposed)
+                while (!disposed)
                 {
-                    try { activate(); }
+                    int index=WaitHandle.WaitAny(handles);
+                    if(index==0 || disposed) return;
+                    try { if(index==2) promptRecovery(); else activate(); }
                     catch (Exception) { } // A closing dispatcher must not terminate the process.
                 }
             }
@@ -143,6 +161,7 @@ namespace LocalAceSwitch
             }
             finally
             {
+                if(recovery!=null) recovery.Dispose();
                 wake.Dispose();
                 stop.Dispose();
                 if (held) gate.ReleaseMutex();

@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $framework = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler = Join-Path $framework 'csc.exe'
 $core = 'Plan.cs', 'LauncherPlan.cs', 'ClientInfo.cs','InstallLocation.cs','UserData.cs'
-$backend = $core + @('Engine.cs', 'StartupAudit.cs', 'IntegrityRuntime.cs', 'Version.cs', 'Baseline.cs','GameStartup.cs','GameCatalog.cs','GameEntry.cs','LoginBridge.cs','StretchChoice.cs','LoginStretchSession.cs','DuplicateCheck.cs','ComponentReport.cs','DriverResidue.cs','DiscoveryRules.cs','PausePlan.cs')
+$backend = $core + @('Engine.cs', 'StartupAudit.cs', 'IntegrityRuntime.cs', 'Version.cs', 'Baseline.cs','GameStartup.cs','StartupSources.cs','GameCatalog.cs','GameEntry.cs','LoginBridge.cs','StretchChoice.cs','LoginStretchSession.cs','DuplicateCheck.cs','ComponentReport.cs','DriverResidue.cs','DiscoveryRules.cs','PausePlan.cs')
 $common = '/nologo', '/codepage:65001', '/warn:4', '/warnaserror+', '/optimize+', '/platform:x64',
     '/r:System.Management.dll', '/r:System.ServiceProcess.dll', '/r:System.Security.dll','/r:System.Runtime.Serialization.dll'
 $wpf = "/lib:$framework\WPF", '/r:WindowsBase.dll', '/r:PresentationCore.dll', '/r:PresentationFramework.dll', '/r:System.Xaml.dll'
@@ -68,6 +68,8 @@ try {
     if ($LASTEXITCODE) { throw 'Update tests build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.FeedProbe /out:FeedProbe.exe @updater InstallLocation.cs FeedProbe.cs Version.cs
     if ($LASTEXITCODE) { throw 'Feed probe build failed.' }
+    & $compiler @common /target:exe /out:RecoveryLinkTests.exe RecoveryLink.cs RecoveryLinkTests.cs
+    if ($LASTEXITCODE) { throw 'Desktop recovery link test build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.SingleInstanceTests /out:SingleInstanceTests.exe SingleInstance.cs SingleInstanceTests.cs
     if ($LASTEXITCODE) { throw 'Single instance tests build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.BackupCatalogTests /out:BackupCatalogTests.exe BackupCatalog.cs BackupCatalogTests.cs
@@ -83,10 +85,10 @@ try {
     if ($LASTEXITCODE) { throw 'Diagnostic test build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.RuleProbe /out:RuleProbe.exe @updater InstallLocation.cs DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleProbe.cs SharePackage.cs /r:System.IO.Compression.dll
     if ($LASTEXITCODE) { throw 'Signed rule check tool build failed.' }
-    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs RuleBundle.cs /r:System.IO.Compression.dll
+    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs RuleBundle.cs UpdateFeed.cs /r:System.IO.Compression.dll
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs SwitchStretch.cs DisplayRecoveryPanel.cs DisplayRecord.cs RetainedDisplay.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs SharePackage.cs RuleBundle.cs /r:System.IO.Compression.dll DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs SwitchStretch.cs DisplayScheme.cs RecoveryLink.cs DisplayRecoveryPanel.cs DisplayRecord.cs RetainedDisplay.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs SharePackage.cs RuleBundle.cs /r:System.IO.Compression.dll DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

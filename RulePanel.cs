@@ -118,14 +118,43 @@ namespace LocalAceSwitch
             foreach (RuleChannel channel in Enum.GetValues(typeof(RuleChannel))) AddRuleCard(panel,content,channel);
         }
 
-        private Button ShareImport(Window panel)
+        private Window OfflineReview(Window panel,ReleaseInfo release)
+        {
+            var body=new StackPanel();
+            bool newer=release!=null && release.IsNewer(UpdateClient.Current);
+            var upgrade=new CheckBox { Name="IncludeSoftware",IsChecked=false,
+                Content=newer ? "同时升级到 v"+release.Version : "",Foreground=Ink,
+                Visibility=newer ? Visibility.Visible : Visibility.Collapsed,
+                VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,8,0,0) };
+            Note(body,"将导入组件识别、启动器和专用启动器规则。本机已有的较新版本会保留。",false);
+            body.Children.Add(upgrade);
+            if(newer)
+            {
+                Note(body,release.Notes,false);
+                Note(body,"选择升级后先保存规则，再退出工具并打开安装向导。保存失败将停止升级。若取消或安装失败，已保存的规则仍会保留。",true);
+            }
+            else Note(body,release==null ? "旧版分享包仅支持导入规则。如需升级，请先从官方渠道核对安装包。" :
+                "软件已是同版或更高版本。本次仅更新规则。",false);
+            string heading=release==null ? "三套规则签名已验证" :
+                "v"+release.Version+"　·　发布清单、安装包和三套规则已验证";
+            var dialog=Sheet("导入离线包",heading,body,"仅导入规则",delegate(Button ok) {
+                ok.Name="ConfirmOffline";
+                upgrade.Checked+=delegate { ok.Content="升级并导入"; };
+                upgrade.Unchecked+=delegate { ok.Content="仅导入规则"; };
+            });
+            dialog.Owner=panel;
+            dialog.Tag=upgrade;
+            return dialog;
+        }
+
+        private Button ShareImport(Window panel,Func<bool> packageBusy)
         {
             var button=Command("导入离线包",delegate {});
             button.Name="ImportShare";
-            button.ToolTip="从 ZIP 分享包一次导入三套签名规则，不会安装或运行其中的程序。";
+            button.ToolTip="核对 ZIP 内的三套规则。完整离线包提供新版时，可选择同时升级软件。";
             bool installed=InstallLocation.IsInstalled,ended=false;
             CancellationTokenSource job=null;
-            Action show=delegate { button.IsEnabled=installed && !manualRules; };
+            Action show=delegate { button.IsEnabled=installed && !manualRules && !packageBusy(); };
             show();
             notifyRules+=show;
             panel.Closed+=delegate {
@@ -134,8 +163,8 @@ namespace LocalAceSwitch
                 if(job!=null) job.Cancel();
             };
             button.Click+=async delegate {
-                if(ended || closed || !button.IsEnabled || applying || busy) return;
-                var picker=new OpenFileDialog { Title="导入离线包中的三套规则（不安装软件）",
+                if(ended || closed || !button.IsEnabled || applying || busy || packageBusy()) return;
+                var picker=new OpenFileDialog { Title="选择完整离线包或旧版规则分享包",
                     Filter="离线分享包 (*.zip)|*.zip",CheckFileExists=true,CheckPathExists=true };
                 if(picker.ShowDialog(panel)!=true || ended || closed || manualRules) return;
                 var path=picker.FileName;
@@ -147,7 +176,13 @@ namespace LocalAceSwitch
                 if(notifyRules!=null) notifyRules();
                 try
                 {
-                    var results=await Task.Run(()=>RuleClient.ImportShare(path,token));
+                    var bundle=await Task.Run(()=>RuleBundle.Read(path,FeedKey.Xml,token));
+                    if(ended || closed || busy || applying || token.IsCancellationRequested) return;
+                    var review=OfflineReview(panel,bundle.Setup);
+                    if(review.ShowDialog()!=true || ended || closed || token.IsCancellationRequested) return;
+                    bool upgrade=((CheckBox)review.Tag).IsChecked==true;
+                    button.Content="正在导入…";
+                    var results=await Task.Run(()=>RuleClient.ImportShare(bundle,token));
                     if(closed) return;
                     for(int i=0;i<results.Length;i++)
                     {
@@ -159,6 +194,22 @@ namespace LocalAceSwitch
                         RuleResult((RuleChannel)i,note,result==RuleBundle.Result.Failed);
                     }
                     if(results[(int)RuleChannel.Discovery]==RuleBundle.Result.Imported) RefreshAfterRules();
+                    if(!upgrade || ended || busy || applying || token.IsCancellationRequested) return;
+                    if(Array.IndexOf(results,RuleBundle.Result.Failed)>=0)
+                    {
+                        MessageBox.Show(panel,"部分规则未能保存，未启动升级。请核对下方结果并重试。","离线升级",
+                            MessageBoxButton.OK,MessageBoxImage.Warning);
+                        return;
+                    }
+                    try { RuleClient.StartOfflineUpgrade(bundle); }
+                    catch(Exception)
+                    {
+                        MessageBox.Show(panel,"规则已核对，未能启动安装向导。请检查更新目录、可用空间及安装包后重试。已保存的规则仍会保留。","离线升级",
+                            MessageBoxButton.OK,MessageBoxImage.Warning);
+                        return;
+                    }
+                    panel.Close();
+                    Window.Close();
                 }
                 catch(Exception error)
                 {

@@ -22,9 +22,11 @@ namespace LocalAceSwitch
             Func<RuleChannel,RuleDocument> active,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            var current=UpdateFeed.Verify(read("latest.txt"),FeedKey.Xml);
-            var setup=UpdateFeed.VerifySetup(read("share.txt"),FeedKey.Xml);
-            if(setup.Version!=current.Version || setup.Version<new Version(UpdateClient.Current.ToString(3)))
+            byte[] latest=read("latest.txt"), share=read("share.txt");
+            var current=UpdateFeed.Verify(latest,FeedKey.Xml);
+            var setup=UpdateFeed.VerifySetup(share,FeedKey.Xml);
+            if(setup.Version!=current.Version || setup.Notes!=current.Notes ||
+                setup.Version<new Version(UpdateClient.Current.ToString(3)))
                 throw new InvalidDataException("分享包版本不匹配。");
             var exe=download(setup);
             using(var input=new MemoryStream(exe,false)) UpdateFeed.VerifyPackage(input,setup);
@@ -33,6 +35,8 @@ namespace LocalAceSwitch
                 using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true,Encoding.UTF8))
                 {
                     Add(zip,setup.FileName,exe);
+                    Add(zip,"latest.txt",latest);
+                    Add(zip,"share.txt",share);
                     foreach(RuleChannel channel in Enum.GetValues(typeof(RuleChannel)))
                     {
                         token.ThrowIfCancellationRequested();
@@ -46,7 +50,9 @@ namespace LocalAceSwitch
                             throw new InvalidDataException("下载的规则早于已验证版本或存在冲突。");
                         Add(zip,name,raw);
                     }
-                    string guide="ACE 模式切换 "+setup.Version+"   Windows x64\r\n\r\n完整解压，核对来源和 SHA-256 后运行 "+
+                    string guide="ACE 模式切换 "+setup.Version+"   Windows x64\r\n\r\n"+
+                        "已装 4.30 或更高版本时，打开「检查更新」→「导入离线包」，选择本 ZIP。验证通过后可只导入规则，或在有新版时升级软件并导入规则。\r\n"+
+                        "首次安装或从 4.29 及更早版本升级，请完整解压，核对来源和 SHA-256 后运行 "+
                         setup.FileName+"。\r\n请核对 Windows 的管理员授权提示。更新清单签名与 Windows 发布者证书分别验证。\r\n"+
                         "安装完成后，打开「检查更新」。离线时可分别导入组件识别规则 rules.txt、启动器适配 launchers.txt 和专用启动器适配 profiles.txt。\r\n"+
                         "不要导入其他电脑的个人设置或备份。启用拉伸前请核对本机监视器，禁用监视器后重启可能黑屏。\r\n\r\n"+

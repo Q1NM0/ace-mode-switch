@@ -124,6 +124,22 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS cross-process activation, close, reopen and process-exit cleanup");
         }
 
+        private static void RestoreRequests()
+        {
+            var id=Guid.NewGuid();
+            using(var ordinary=new AutoResetEvent(false))
+            using(var recovery=new AutoResetEvent(false))
+            using(var owner=new SingleInstance(id))
+            {
+                Require(owner.TryEnter(()=>ordinary.Set(),()=>recovery.Set(),false),"owner");
+                Peer(id,"--restore");
+                Require(recovery.WaitOne(5000) && !ordinary.WaitOne(0),"separate restore notification");
+                Peer(id,"--notify");
+                Require(ordinary.WaitOne(5000) && !recovery.WaitOne(0),"ordinary activation cannot restore");
+            }
+            Console.WriteLine("PASS account-local shortcut opens recovery and normal launch stays separate");
+        }
+
         private static void Collision()
         {
             var id = Guid.NewGuid();
@@ -162,6 +178,8 @@ namespace LocalAceSwitch
                     Guid id;
                     if (args.Length != 2 || !Guid.TryParseExact(args[1],"N",out id)) return 2;
                     if (args[0] == "--leave") return new SingleInstance(id).TryEnter(delegate {}) ? 0 : 3;
+                    if(args[0]=="--restore") using(var copy=new SingleInstance(id))
+                        return copy.TryEnter(delegate {},delegate {},true) ? 5 : 0;
                     if (args[0] != "--open" && args[0] != "--notify") return 2;
                     using (var copy = new SingleInstance(id))
                         return copy.TryEnter(delegate {}) == (args[0] == "--open") ? 0 : 4;
@@ -169,7 +187,7 @@ namespace LocalAceSwitch
                 LocalActivations();
                 for (int i=0; i<5; i++) ConcurrentLaunches();
                 Console.WriteLine("PASS 5 simultaneous elections with 12 callers each");
-                AcrossProcesses();
+                AcrossProcesses(); RestoreRequests();
                 Collision();
                 return 0;
             }

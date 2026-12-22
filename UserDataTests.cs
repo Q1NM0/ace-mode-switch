@@ -160,6 +160,14 @@ namespace LocalAceSwitch
             Blocked(()=>data.SavePreset(prefs,new GamePreset("switch",Screen,"1568x1080",true,true)),"Invalid game saved");
             Blocked(()=>data.SavePreset(prefs,new GamePreset(Game,Screen,"99999x1",true,true)),"Invalid dimensions saved");
             Check(data.ReadDisplayPreferences().SequenceEqual(prefs),"Rejected preset mutated account");
+            var visual=new GamePreset("china",Screen,"1280x960",true,false);
+            Denied(()=>helper.SavePreset(prefs,visual,true));
+            data.SavePreset(prefs,visual,true);
+            prefs=data.ReadDisplayPreferences();
+            Check(prefs.Presets[0].Size=="1280x960" && prefs.Presets[0].Start &&
+                helper.ReadStretch().SequenceEqual(new[]{Game,Screen}) && helper.Resolution(Screen)=="1024x768",
+                "Display-only choice modified login, preferred launch or default display");
+            Console.WriteLine("PASS display-only preset preserves existing login and startup choices");
             valid=File.ReadAllBytes(path);
             foreach (var damaged in new[] { new byte[0], new byte[]{0,1,2}, new byte[4097], profile, recent,
                 StretchBytes(sid,2,Game,Screen,false), StretchBytes(sid,1,"bad",Screen,false),

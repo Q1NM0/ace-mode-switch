@@ -32,8 +32,8 @@ namespace LocalAceSwitch
                     using(var zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Read))
                     {
                         var expected=UpdateFeed.VerifySetup(File.ReadAllBytes(Path.Combine(root,"share.txt")),FeedKey.Xml);
-                        if(zip.Entries.Count!=5 || zip.GetEntry("先读我.txt")==null) throw new InvalidDataException("Share contents");
-                        foreach(string entry in new[]{expected.FileName,"rules.txt","launchers.txt","profiles.txt"})
+                        if(zip.Entries.Count!=7 || zip.GetEntry("先读我.txt")==null) throw new InvalidDataException("Share contents");
+                        foreach(string entry in new[]{expected.FileName,"latest.txt","share.txt","rules.txt","launchers.txt","profiles.txt"})
                         using(var input=zip.GetEntry(entry).Open())
                         using(var file=new MemoryStream())
                         {
@@ -66,7 +66,7 @@ namespace LocalAceSwitch
                         }
                         Console.WriteLine("PASS share file creation, no overwrite, rejection of altered manifests, installer and rules");
                     }
-                    Console.WriteLine("PASS "+args[0]+" exact EXE, 3 signed rules and instructions only");
+                    Console.WriteLine("PASS "+args[0]+" exact EXE, two original manifests, 3 signed rules and instructions only");
                     return 0;
                 }
                 RuleChannel channel;

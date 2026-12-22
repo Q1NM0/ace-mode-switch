@@ -36,11 +36,11 @@ namespace LocalAceSwitch
                     if (!instance.TryEnter(delegate {
                         if (!app.Dispatcher.HasShutdownStarted)
                             app.Dispatcher.BeginInvoke(new Action(delegate { if (ui != null) ui.ShowExisting(); }));
-                    }))
+                    },delegate {
+                        if(!app.Dispatcher.HasShutdownStarted)
+                            app.Dispatcher.BeginInvoke(new Action(delegate { if(ui!=null) ui.OpenDisplayRecovery(); }));
+                    },restoreOnly))
                     {
-                        if(restoreOnly)
-                            MessageBox.Show("工具已打开。请在首页点「恢复显示设置」。若正在切换模式，请先等待切换完成。",
-                                "恢复显示设置",MessageBoxButton.OK,MessageBoxImage.Information);
                         if(ticket!=null)
                         {
                             LoginBridge.Cancel(ticket);
@@ -166,6 +166,7 @@ namespace LocalAceSwitch
             Get<Button>("Games").Click += async delegate { await Games(); };
             Get<Button>("Stretch").Click += async delegate { await ShowStretch(); };
             Get<Button>("UndoStretch").Click += async delegate { await RestoreHome(); };
+            Get<Button>("HomeScheme").Click+=async delegate { if(!busy && !closed) await ChooseDisplayScheme(); };
             Get<Button>("History").Click += delegate { if (!busy) History(); };
             Get<Button>("Updates").Click += delegate { ShowUpdates(); };
             Get<Button>("ExitTool").Click += delegate { Window.Close(); };
@@ -213,15 +214,20 @@ namespace LocalAceSwitch
             var screen=Get<TextBlock>("HomeResolution");
             var stretch=Get<TextBlock>("HomeStretch");
             bool targeted=record!=null && record.Monitor!=null && record.Link!=null;
-            stretch.Text=problem!=null || (record!=null && !targeted) ? "待核对" : targeted ? "检查中" : "未开启";
-            stretch.Foreground=problem!=null ? Alert : Muted;
+            stretch.Text=problem!=null || (record!=null && !targeted) ? "待核对" : targeted ? "检查中" : "原生显示";
+            stretch.Foreground=problem!=null ? Alert : Ink;
             stretch.ToolTip=null;
             ScreenMode.Status status=null;
+            string scheme="游戏拉伸";
             var current=await Task.Run(delegate {
                 if(targeted)
                 {
                     status=ScreenMode.InspectRetained(record.Monitor,record.Link,record.Original,record.Target,
                         record.Persistent,record.Enable,record.Scale);
+                    if(status.Label=="已保留")
+                    {
+                        try { scheme=DisplaySchemeCaption(record); } catch(Exception) { }
+                    }
                     return status.Current;
                 }
                 try { return ScreenMode.ReadDesktop(null,null); }
@@ -229,11 +235,12 @@ namespace LocalAceSwitch
             });
             if(closed || request!=screenRead) return;
             screen.Text=current.X==0 || current.Y==0 ? "暂不可用" :
-                current.Hz<2 ? current.X+" × "+current.Y : current.ToString();
+                current.X+" × "+current.Y;
+            Get<TextBlock>("HomeRate").Text=current.Hz<2 ? "暂不可用" : current.Hz+" Hz";
             screen.ToolTip=targeted ? "拉伸屏幕的当前分辨率和刷新率" : "主屏当前分辨率和刷新率";
             if(status==null) return;
             bool warn=status.Label=="待核对" || status.Label=="待恢复";
-            stretch.Text=status.Label;
+            stretch.Text=status.Label=="已保留" ? scheme : status.Label;
             stretch.ToolTip=status.Reason;
             stretch.Foreground=warn ? Alert : Accent;
             var banner=Get<TextBlock>("RetainedSummary");
@@ -375,6 +382,7 @@ namespace LocalAceSwitch
             Get<Button>("Backups").IsEnabled = !busy;
             Get<Button>("Stretch").IsEnabled = !busy;
             Get<Button>("UndoStretch").IsEnabled = !busy;
+            Get<Button>("HomeScheme").IsEnabled = !busy;
             restore.IsEnabled = ready;
             Get<Button>("Games").IsEnabled = Get<Button>("History").IsEnabled = ready;
             Get<Button>("Updates").IsEnabled = !busy;

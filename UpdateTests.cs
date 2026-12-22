@@ -112,10 +112,10 @@ namespace LocalAceSwitch
             var patch = UpdateFeed.Verify(Sign(key,Fields("4.1.10","新")),publicKey);
             Require(patch.IsNewer(new Version(4,1,9,999)) && !patch.IsNewer(new Version(4,2,0)),
                 "Patch numbers must be compared numerically");
-            var release = UpdateFeed.Verify(Sign(key,Fields("4.29.0","升级")),publicKey);
-            Require(release.FileName == "ACE-Mode-Switch-4.29.0-x64.msi" && release.IsNewer(new Version(4,28,0,0)) &&
-                !release.IsNewer(new Version(4,29,0,0)) && !release.IsNewer(new Version(4,30,0,0)),
-                "Offer 4.29 to the previous client only, not to installed or newer clients");
+            var release = UpdateFeed.Verify(Sign(key,Fields("4.30.0","升级")),publicKey);
+            Require(release.FileName == "ACE-Mode-Switch-4.30.0-x64.msi" && release.IsNewer(new Version(4,29,0,0)) &&
+                !release.IsNewer(new Version(4,30,0,0)) && !release.IsNewer(new Version(4,31,0,0)),
+                "Offer 4.30 to the previous client only, not to installed or newer clients");
             var upper = Fields("255.255.65535",new string('测',400));
             upper[3] = MaxSize.ToString(CultureInfo.InvariantCulture);
             var max = UpdateFeed.Verify(Sign(key,upper),publicKey);
@@ -374,9 +374,9 @@ namespace LocalAceSwitch
             Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,5,token,null),"oversize response");
             var mirror=UpdateClient.Mirror("latest.txt");
             Require(mirror.Host=="github.com" && mirror.AbsolutePath.EndsWith("/releases/latest/download/latest.txt"),"wrong mirror");
-            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.29.0/latest.txt");
+            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.30.0/latest.txt");
             Reject(()=>UpdateClient.Redirect(link,"http://release-assets.githubusercontent.com/github-production-release-asset/1499013706/asset"),"downgrade");
-            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.29.0/latest.txt"),"foreign release");
+            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.30.0/latest.txt"),"foreign release");
             Reject(()=>UpdateClient.Redirect(link,"https://release-assets.githubusercontent.com/github-production-release-asset/45/asset"),"foreign asset");
             Reject(()=>UpdateClient.Redirect(UpdateClient.Address,link.AbsoluteUri),"primary redirect");
             Reject(()=>UpdateClient.Mirror("../other.zip"),"path escape");

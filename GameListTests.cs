@@ -132,6 +132,24 @@ internal static class GameListTests
         try { Totals(panel,4,1,3); }
         finally { panel.Close(); }
         Set(items[0],"VendorCount",0);
+        Set(items[0],"OtherSources",new[]{"登录任务"});
+        Set(items[0],"AuditPartial",true);
+        body.Children.Clear();
+        offer.Invoke(ui,new object[]{body,choices,Enum.Parse(Model("Mode"),"Ace")});
+        Check(body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("登录任务") && t.Text.Contains("重复")),
+            "Logon task missing from confirmation");
+        body.Children.OfType<CheckBox>().First().IsChecked=false;
+        Check(!body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("重复")),"Stale task warning");
+        panel=Open(ui,items);
+        try
+        {
+            Totals(panel,4,1,3);
+            Check(Elements(panel).OfType<TextBlock>().Any(x=>x.Text.Contains("登录任务") && x.Text.Contains("重复")) &&
+                Elements(panel).OfType<TextBlock>().Any(x=>x.Text.Contains("未能核对")),"Task source or incomplete scan not shown");
+        }
+        finally { panel.Close(); }
+        Set(items[0],"OtherSources",new string[0]);
+        Set(items[0],"AuditPartial",false);
         Console.WriteLine("PASS ACE checkboxes, daily vendor notice, live duplicate warning and unchanged preferences");
     }
     private static void CheckPresets(object ui,IList items)
@@ -173,6 +191,10 @@ internal static class GameListTests
             var reboot=Find<CheckBox>(dialog,"RestartAfterApply");
             Check(picker.Items.Count==3 && picker.SelectedIndex==1 && start.IsChecked==true &&
                 stretch.IsChecked==false && reboot.IsChecked==false,"Initial profile changed prior choices");
+            var temporary=Find<CheckBox>(dialog,"OnlyThisTime");
+            Check(temporary.IsChecked==false,"Mode confirmation must retain default memory");
+            temporary.IsChecked=true;
+            Check((bool)option.GetField("Temporary",Members).GetValue(choice),"Temporary mode choice not bound");
             stretch.IsChecked=true;
             picker.SelectedIndex=2;
             Check(stretch.IsChecked==false && reboot.IsChecked==false,"New game inherited another game's stretch");
@@ -192,6 +214,81 @@ internal static class GameListTests
             Console.WriteLine("PASS compact game picker, independent stretch, custom settings and no startup writes");
         }
         finally { dialog.Close(); }
+    }
+    private static void Scheme(object ui,IList items)
+    {
+        var games=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
+        var type=Model("ModeWindow").GetNestedType("SwitchStretch",BindingFlags.NonPublic);
+        var choice=Activator.CreateInstance(type,true);
+        Set(choice,"Screens",Array.CreateInstance(Model("MonitorItem"),0));
+        Set(choice,"Previous",new string[0]);
+        var view=(Window)Model("ModeWindow").GetMethod("SchemeWindow",Members).Invoke(ui,new object[]{choice,games,null});
+        view.ShowInTaskbar=false;
+        view.ShowActivated=false;
+        view.Opacity=0;
+        view.WindowStartupLocation=WindowStartupLocation.Manual;
+        view.Left=view.Top=-22000;
+        view.Show();
+        try
+        {
+            Layout(view);
+            var picker=Find<ComboBox>(view,"SchemePicker");
+            var temporary=Find<CheckBox>(view,"OnlyThisTime");
+            var stretch=Find<CheckBox>(view,"LinkStretch");
+            Check(picker.Items.Count==3 && temporary.IsChecked==true,"Display-only default must be temporary");
+            int index=picker.SelectedIndex;
+            picker.SelectedIndex=index==1 ? 2 : 1;
+            Check(!stretch.IsChecked.Value && !Elements(view).OfType<CheckBox>().Any(c=>c.Name=="SwitchGameSelected" ||
+                c.Name=="RestartAfterApply"),"Display-only page must not change game startup or request a reboot");
+            stretch.IsChecked=true;
+            var ok=Find<Button>(view,"ApplyScheme");
+            Check(!ok.IsEnabled,"Missing monitor should prevent stretch");
+            Check(!(bool)Model("GameChoices").GetProperty("Changed",Members).GetValue(games,null),
+                "Changed game startup in a display-only dialog");
+            Console.WriteLine("PASS temporary scheme, independent game selection, no mode/startup/reboot changes");
+        }
+        finally {view.Close();}
+    }
+    private static void RestoreScheme(object ui,IList items)
+    {
+        var games=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
+        var record=Activator.CreateInstance(Model("DisplayRecord"),true);
+        var original=record.GetType().GetField("Original",Members).GetValue(record);
+        Set(original,"X",1920u);Set(original,"Y",1080u);Set(original,"Hz",144u);
+        Set(record,"Original",original);
+        var target=record.GetType().GetField("Target",Members).GetValue(record);
+        Set(target,"X",1568u);Set(target,"Y",1080u);Set(target,"Hz",144u);
+        Set(record,"Target",target);
+        var caption=Model("ModeWindow").GetMethod("DisplaySchemeCaption",Static);
+        Check((string)caption.Invoke(null,new object[]{null})=="原生显示" &&
+            (string)caption.Invoke(null,new[]{record})=="游戏拉伸","Empty or legacy scheme label");
+        Set(record,"Scheme","星河");
+        Check((string)caption.Invoke(null,new[]{record})=="星河 4:3","Wrong scheme label");
+        string next="none";
+        Action<string> choose=value=>next=value;
+        var view=(Window)Model("ModeWindow").GetMethod("RestoreSchemeWindow",Members).Invoke(ui,
+            new object[]{record,games,choose});
+        view.ShowInTaskbar=view.ShowActivated=false;
+        view.Opacity=0;
+        view.WindowStartupLocation=WindowStartupLocation.Manual;
+        view.Left=view.Top=-22000;
+        view.Show();
+        try
+        {
+            Layout(view);
+            var picker=Find<ComboBox>(view,"SchemePicker");
+            Check(picker.SelectedIndex==0 && picker.Items.Count==4 && next==null &&
+                ((ComboBoxItem)picker.SelectedItem).Content.ToString().Contains("1920 × 1080"),
+                "No native restoration preview");
+            picker.SelectedIndex=1;
+            Check(next=="china","Switch to another game after restoration");
+            picker.SelectedIndex=3;
+            Check(next=="","Custom selection");
+            picker.SelectedIndex=0;
+            Check(next==null,"Return to original selection");
+            Console.WriteLine("PASS native recovery, custom and game selection previews without changing screens");
+        }
+        finally {view.Close();}
     }
     private static void Test(object ui,IList items)
     {
@@ -265,6 +362,8 @@ internal static class GameListTests
                 items.Add(Entry(null,null,false,false));
                 CheckChoices(ui,items);
                 CheckPresets(ui,items);
+                Scheme(ui,items);
+                RestoreScheme(ui,items);
                 Test(ui,items);
                 Console.WriteLine("PASS game filters, sign-in stretch entry, counts, no matches, reset, refresh, dark and narrow views");
             }

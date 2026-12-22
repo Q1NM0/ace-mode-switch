@@ -174,6 +174,56 @@ namespace LocalAceSwitch
                 "Restoring a disabled choice while staying in Daily must keep it paused");
             Console.WriteLine("PASS daily choice, edit and restoration without creating Run entries");
         }
+        private static void CheckExternalSources()
+        {
+            const string account=@"LAB\example", sid="S-1-5-21-1-2-3-1001";
+            var store=new Overlay { MissingRegistration=true };
+            var game=new GameInfo { IsValorant=true, Launcher=@"D:\My Game\aclos-launcher.exe" };
+            var sources=new StartupSources(account,sid);
+            var item=GameStartup.Read(store,game,Key,false,true);
+            int edits=item.Change.Edits.Count;
+            sources.TaskEntry("one",game.Launcher,true,"Logon",true,sid,account);
+            sources.TaskEntry("ONE",game.TrayLauncher,true,"Logon",true,sid,account);
+            sources.Apply(item);
+            Require(item.VendorTotal==1 && item.VendorNotice.Contains("登录任务") &&
+                item.NoticeFor(true).Contains("重复") && !item.NoticeFor(false).Contains("重复"),
+                "One logon source per task and live duplicate notice");
+            Require(item.Change.Edits.Count==edits && item.VendorCount==0 && !item.NativeOn &&
+                store.Writes.Count==0,"Scanning changed approval or generated edits");
+            sources.TaskEntry("off",game.Launcher,false,"Logon",true,sid,account);
+            sources.TaskEntry("inactive",game.Launcher,true,"Logon",false,sid,account);
+            sources.TaskEntry("other",game.Launcher,true,"Logon",true,@"LAB\other",account);
+            sources.TaskEntry("different",game.Launcher,true,"Boot",true,null,@"LAB\other");
+            sources.TaskEntry("daily",game.Launcher,true,"Daily",true,sid,account);
+            sources.TaskEntry("wrapper",@"C:\Tools\app.exe "+game.Launcher,true,"Logon",true,null,sid);
+            sources.TaskEntry("same filename",@"D:\Another\aclos-launcher.exe",true,"Logon",true,null,sid);
+            sources.LinkEntry("off",game.Launcher,Marker(3),null);
+            sources.LinkEntry("unknown",game.Launcher,new byte[0],null);
+            sources.LinkEntry("disabled for user",game.Launcher,Marker(3),Marker(2));
+            sources.Apply(item);
+            Require(item.VendorTotal==1,"Disabled, nonmatching or unrelated startup sources admitted");
+            sources.LinkEntry("lnk",game.TrayLauncher,Marker(2),null);
+            sources.TaskEntry("boot",game.Launcher,true,"Boot",true,null,"S-1-5-18");
+            sources.Apply(item);
+            Require(item.VendorTotal==3 && item.VendorNotice.Contains("开机任务") &&
+                item.VendorNotice.Contains("启动文件夹") && item.VendorNotice.Contains("重复"),
+                "Startup folder and boot task missing");
+            item.Shared=true;
+            Require(item.VendorNotice.Contains("共用") && !item.VendorNotice.Contains("重复"),
+                "Shared launcher counted as a definite game start");
+            item.Game=new GameInfo { Launcher=@"C:\Tools\ModeLogin.exe" };
+            sources.TaskEntry("tool",item.Game.Launcher,true,"Logon",true,sid,sid);
+            sources.Apply(item);
+            Require(item.VendorTotal==0,"Tool was treated as a vendor");
+            var now=new DateTimeOffset(2030,3,4,0,0,0,TimeSpan.Zero);
+            Require(StartupSources.InWindow(null,null,now) &&
+                StartupSources.InWindow("2020-04-12T00:00:00Z","2040-01-01T00:00:00Z",now) &&
+                !StartupSources.InWindow("2032-01-01T00:00:00Z",null,now) &&
+                !StartupSources.InWindow(null,"2020-04-12T00:00:00Z",now) &&
+                !StartupSources.InWindow("bad-date",null,now),"Task trigger boundary handling");
+            Console.WriteLine("PASS advisory boot/logon tasks, user and trigger checks, disabled links, deduplication and shared platform exclusions");
+        }
+
         private static void CheckVendorNotices()
         {
             var store=new Overlay { MissingRegistration=true };
@@ -418,7 +468,7 @@ namespace LocalAceSwitch
             try
             {
                 CheckIdentities();
-                CheckVendorNotices();
+                CheckVendorNotices(); CheckExternalSources();
                 CheckAudit();
                 var game = Scan();
                 if (game != null)

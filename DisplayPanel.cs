@@ -29,13 +29,13 @@ namespace LocalAceSwitch
             finally { if(!closed) SetBusy(false); }
         }
 
-        private bool KeepDisplay(Window owner,string device,bool trial,bool game,bool persist=false)
+        private bool KeepDisplay(Window owner,string device,bool trial,bool game,bool persist=false,bool scheme=false)
         {
             var rows=new StackPanel();
             rows.Children.Add(Line(device,Ink,true));
             var countdown=Line("15 秒内未确认将自动恢复。",Alert);
             rows.Children.Add(countdown);
-            var dialog=Sheet("画面仍然可见吗？",persist ? "将保留当前拉伸和监视器禁用状态。重启后若画面异常，可能需要进入安全模式恢复。":trial ? "当前分辨率仅供临时试用，需保留窗口。":
+            var dialog=Sheet("画面仍然可见吗？",scheme ? "已临时禁用所选监视器。确认后退出工具，重启前请先恢复显示设置。" : persist ? "将保留当前拉伸和监视器禁用状态。重启后若画面异常，可能需要进入安全模式恢复。":trial ? "当前分辨率仅供临时试用，需保留窗口。":
                 "已临时禁用监视器。确认后工具会退出。用完或重启前，请重新打开工具恢复。",rows,
                 persist?"保留并应用 ACE 模式":trial?"保留并继续":game?"确认并启动游戏":"确认并退出");
             dialog.Owner=owner;

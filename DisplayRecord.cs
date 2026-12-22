@@ -20,6 +20,16 @@ namespace LocalAceSwitch
         private static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
         private Guid stamp;
         internal string Monitor,Link;
+        // Optional UI label in the encrypted restore record. It never identifies a
+        // device or an executable and older records require no migration.
+        internal string Scheme;
+        internal static string Label(string title)
+        {
+            if(String.IsNullOrWhiteSpace(title) || title.Length>64 ||
+                title.Any(c=>Char.IsControl(c) || Char.IsSurrogate(c) ||
+                    Char.GetUnicodeCategory(c)==System.Globalization.UnicodeCategory.Format)) return null;
+            return title.Trim();
+        }
         internal DisplayMode Original,Target;
         internal int Scale;
         internal bool Enable,Persistent;
@@ -39,14 +49,14 @@ namespace LocalAceSwitch
 
         internal bool Matches(DisplayRecord other)
         {
-            return other!=null && stamp==other.stamp && Monitor==other.Monitor && Link==other.Link &&
+            return other!=null && stamp==other.stamp && Scheme==other.Scheme && Monitor==other.Monitor && Link==other.Link &&
                 Original.Matches(other.Original) && Target.Matches(other.Target) && Scale==other.Scale &&
                 Enable==other.Enable && Persistent==other.Persistent;
         }
         private void Validate()
         {
             const string suffix=@"#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
-            if(Monitor==null || Monitor.Length>=200 || Monitor.Contains("..") || Monitor.Contains(@"\.") ||
+            if(Scheme!=Label(Scheme) || Monitor==null || Monitor.Length>=200 || Monitor.Contains("..") || Monitor.Contains(@"\.") ||
                 !Regex.IsMatch(Monitor,@"\ADISPLAY\\[A-Z0-9_&.-]+\\[A-Z0-9_&.-]+\z",
                     RegexOptions.IgnoreCase|RegexOptions.CultureInvariant) ||
                 Link==null || Link.Length>=128 ||
@@ -76,7 +86,9 @@ namespace LocalAceSwitch
                 w.Write(generation.ToByteArray());
                 w.Write(Monitor); w.Write(Link);
                 WriteMode(w,Original); WriteMode(w,Target);
-                w.Write(Scale); w.Write(Enable); w.Write(Persistent); w.Flush();
+                w.Write(Scale); w.Write(Enable); w.Write(Persistent);
+                if(Scheme!=null) w.Write(Scheme);
+                w.Flush();
                 var local=ProtectedData.Protect(stream.ToArray(),purpose,DataProtectionScope.LocalMachine);
                 return ProtectedData.Protect(local,purpose,DataProtectionScope.CurrentUser);
             }
@@ -90,6 +102,7 @@ namespace LocalAceSwitch
                 var record=new DisplayRecord { stamp=new Guid(r.ReadBytes(16)), Monitor=r.ReadString(),Link=r.ReadString(),
                     Original=ReadMode(r), Target=ReadMode(r), Scale=r.ReadInt32() };
                 byte flag=r.ReadByte(), persistent=r.ReadByte();
+                if(r.BaseStream.Position<r.BaseStream.Length) record.Scheme=r.ReadString();
                 if(record.stamp==Guid.Empty || flag>1 || persistent>1 || r.BaseStream.Position!=r.BaseStream.Length)
                     throw new InvalidDataException("拉伸恢复记录格式异常。");
                 record.Enable=flag==1;

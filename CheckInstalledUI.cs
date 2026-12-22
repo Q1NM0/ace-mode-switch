@@ -125,7 +125,8 @@ internal static class CheckInstalledUI
         window.UpdateLayout();
         Require(resolution.IsVisible && stretch.IsVisible && !String.IsNullOrWhiteSpace(stretch.Text) &&
             (resolution.Text.Contains(" × ") || resolution.Text=="暂不可用"),"Home screen state missing");
-        Require(ShowsText(window,"4:3 拉伸") && ShowsText(window,"运行正常") &&
+        var scheme=window.FindName("HomeScheme") as Button;
+        Require(scheme!=null && scheme.IsVisible && ShowsText(window,"显示方案") && ShowsText(window,"运行正常") &&
             !((TextBlock)window.FindName("RunSummary")).Text.Contains("驱动"),"Technical summary on normal home");
         Require(resolution.ActualHeight<=30 && stretch.ActualHeight<=30,"Home readout wrapped unexpectedly");
         var login=window.FindName("HomeMinimal") as TextBlock;
@@ -514,7 +515,7 @@ internal static class CheckInstalledUI
             present.Invoke(ui,new object[]{null,"Unavailable"});
             Require((string)undo.Content=="查看原因" && stretch.Text=="待核对","Unreadable record");
             present.Invoke(ui,new object[]{null,null});
-            Require(!banner.IsVisible && stretch.Text=="未开启","Empty recovery action visible");
+            Require(!banner.IsVisible && stretch.Text=="原生显示","Empty recovery action visible");
         }
         finally { type.GetMethod("RefreshDisplayRecord",Private).Invoke(ui,null); }
         Console.WriteLine("PASS one-click recovery banner, details, invalid and cleared state (no display writes)");

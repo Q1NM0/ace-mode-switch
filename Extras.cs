@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{A8C80F85-6442-4B59-B1D8-396AA663D2AC}";
+        private const string ProductId = "{5F7D3CE6-4582-4B56-9E51-B01F2C22A3BE}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -248,18 +248,17 @@ namespace LocalAceSwitch
                 stretch.Start=start.IsChecked==true;
                 foreach(var item in options) games.Select(item,item==active && stretch.Start);
                 var removed=selected.Where(o=>o!=active).Select(o=>o.Title).ToArray();
-                info.Text=removed.Length==0 ? "确认后记住此游戏的自启与拉伸选择。" :
+                info.Text=removed.Length==0 ? "确认后保存登录选择，可单独临时调整拉伸。" :
                     "同时取消本工具的其他自启选择　"+String.Join("、",removed);
                 info.Foreground=removed.Length==0 ? Muted : Alert;
                 native.Children.Clear();
-                foreach(var item in games.Items.Where(o=>o.VendorCount!=0))
-                    Note(native,item.Title+" · "+(item.ManagedOn && options.Contains(item) &&
-                        (item!=active || !stretch.Start) && item.VendorCount==1 ?
-                        "启动器自身的自启会保留。" : item.VendorNotice),true);
+                foreach(var item in games.Items.Where(o=>o.VendorTotal!=0))
+                    Note(native,item.Title+" · "+item.NoticeFor(options.Contains(item) ? item==active && stretch.Start : item.ManagedOn),true);
             };
             Action<bool> chooseGame=delegate(bool first) {
                 active=picker.SelectedItem==null ? null : ((ComboBoxItem)picker.SelectedItem).Tag as StartupOption;
                 stretch.Game=active==null ? null : active.PresetId;
+                stretch.Title=active==null ? null : active.Title;
                 manual.Children.Clear();
                 native.Children.Clear();
                 start.Visibility=info.Visibility=active==null ? Visibility.Collapsed : Visibility.Visible;
@@ -293,17 +292,16 @@ namespace LocalAceSwitch
             }
             int count=0;
             StackPanel more=null;
-            foreach(var item in games.Items.OrderByDescending(o=>o.VendorCount!=0).ThenByDescending(o=>o.ManagedOn))
+            foreach(var item in games.Items.OrderByDescending(o=>o.VendorTotal!=0).ThenByDescending(o=>o.ManagedOn))
             {
                 var option=item;
                 if(target==Mode.Daily || !option.Available)
                 {
-                    if(option.VendorCount!=0) Note(rows,option.Title+" · "+(target==Mode.Daily ?
-                        "启动器仍可能随登录打开，可在「游戏自启」中核对。" : option.VendorNotice),true);
+                    if(option.VendorTotal!=0) Note(rows,option.Title+" · "+option.NoticeFor(target==Mode.Ace && option.ManagedOn),true);
                     continue;
                 }
                 var container=rows;
-                if(count>=3 && !option.ManagedOn && option.VendorCount==0)
+                if(count>=3 && !option.ManagedOn && option.VendorTotal==0)
                 {
                     if(more==null)
                     {
@@ -321,7 +319,7 @@ namespace LocalAceSwitch
                 System.Windows.Automation.AutomationProperties.SetName(check,caption);
                 container.Children.Add(check);
                 TextBlock warning=null;
-                if(option.VendorCount!=0)
+                if(option.VendorTotal!=0)
                 {
                     warning=Line(option.VendorNotice,Alert);
                     warning.Margin=new Thickness(18,1,0,0);
@@ -330,8 +328,7 @@ namespace LocalAceSwitch
                 RoutedEventHandler changed=delegate {
                     bool enabled=check.IsChecked==true;
                     games.Select(option,enabled);
-                    if(warning!=null) warning.Text=enabled || option.VendorCount>1 ? option.VendorNotice :
-                        "仅取消本工具的选择，启动器自身的自启会保留。";
+                    if(warning!=null) warning.Text=option.NoticeFor(enabled);
                 };
                 check.Checked+=changed;
                 check.Unchecked+=changed;
@@ -438,7 +435,7 @@ namespace LocalAceSwitch
             {
                 var option = item;
                 bool needsAttention = option.Game == null || !option.Available || option.Change.Issues.Count > 0 ||
-                    option.Shared || option.VendorCount!=0;
+                    option.Shared || option.VendorTotal!=0;
                 pending.Add(needsAttention);
                 var panel = new StackPanel();
                 var head = new DockPanel();
@@ -447,6 +444,7 @@ namespace LocalAceSwitch
                     if (closed || !option.Available) return;
                     var list = new StackPanel();
                     foreach (var e in option.Change.Edits) Row(list,e.Slot.Label,e.Change,Accent);
+                    if (option.OtherSources.Length!=0) Note(list,option.NoticeFor(!option.Enabled)+" 此操作不会更改计划任务或启动文件夹。",true);
                     if (option.NativeOn) Note(list,"此操作会关闭原有启动器的 Windows 自启许可，保留厂商命令。",true);
                     if (option.Change.Edits.Any(e => e.Slot.Hive == RegistryHive.LocalMachine))
                         Note(list,"其中包含全机自启许可，其他 Windows 账户也会受影响。",true);
@@ -466,7 +464,8 @@ namespace LocalAceSwitch
                 head.Children.Add(toggle);
                 var titleBlock = new StackPanel();
                 titleBlock.Children.Add(Line(option.Title,Ink,true));
-                titleBlock.Children.Add(Line(option.Description,needsAttention ? Alert : option.Enabled ? Accent : Muted));
+                titleBlock.Children.Add(Line(option.OtherSources.Length!=0 && !option.Enabled && option.Game!=null && !option.Shared ?
+                    "本工具未安排自启" : option.Description,needsAttention ? Alert : option.Enabled ? Accent : Muted));
                 if(option.VendorNotice!=null) titleBlock.Children.Add(Line(option.VendorNotice,Alert));
                 head.Children.Add(titleBlock);
                 panel.Children.Add(head);
@@ -540,7 +539,8 @@ namespace LocalAceSwitch
             update();
             // Filtering should not resize the dialog around the keyboard focus.
             sheet.Loaded += delegate { sheet.MinHeight = Math.Min(sheet.ActualHeight,sheet.MaxHeight); };
-            Note(body,"扫描本机安装记录、Steam 和 Epic 游戏库。仅列出找到 ACE 文件的游戏。共享启动器和平台内的自启选项请在对应平台核对。",false);
+            if(entries.Any(x=>x.AuditPartial)) Note(body,"部分任务或启动文件夹未能核对。请在 Windows 中查看。",false);
+            Note(body,"只列出检测到 ACE 文件的游戏。按启动器路径核对登录项、开机和登录任务、启动文件夹快捷方式。任务和快捷方式只读，平台内部设置请另行核对。",false);
             Note(body,"首次修改会自动备份。日常模式保留这里的选择，厂商原有的自启项仍按其自身设置运行。",false);
             return sheet;
         }
@@ -698,7 +698,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.29　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.30　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };
@@ -718,6 +718,24 @@ namespace LocalAceSwitch
             hide.ToolTip = "临时保留工具进程。重新打开窗口后，托盘图标会消失。";
             hide.Margin = new Thickness(0,8,0,16);
             items.Children.Add(hide);
+            var shortcut=Command("创建桌面恢复快捷方式",delegate {
+                if(!InstallLocation.IsInstalled) return;
+                try
+                {
+                    RecoveryLink.Create(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                        System.IO.Path.Combine(InstallLocation.Folder,"AceModeSwitch.exe"));
+                    MessageBox.Show(panel,"桌面已添加「恢复显示设置」。仅用于恢复原显示，不切换模式。可直接删除快捷方式。","显示恢复");
+                }
+                catch(Exception)
+                {
+                    MessageBox.Show(panel,"未创建快捷方式。请检查桌面是否已有同名文件或没有写入权限。仍可在开始菜单搜索「恢复显示设置」。","显示恢复");
+                }
+            });
+            shortcut.Name="DesktopRecovery";
+            shortcut.IsEnabled=InstallLocation.IsInstalled;
+            shortcut.Margin=new Thickness(0,0,0,14);
+            shortcut.ToolTip="将「恢复显示设置」添加到当前账户的桌面。不会覆盖已有文件。";
+            items.Children.Add(shortcut);
             string dataFolder;
             try { dataFolder = InstallLocation.DataFolder; }
             catch (Exception error) { dataFolder = "暂时无法读取。" + error.Message; }

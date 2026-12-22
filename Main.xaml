@@ -210,7 +210,7 @@
           </Canvas>
         </Border>
         <TextBlock Text="ACE 模式切换" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Margin="10,0,0,0"/>
-        <TextBlock Text="v4.29" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
+        <TextBlock Text="v4.30" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
         <Button x:Name="More" DockPanel.Dock="Right" Style="{StaticResource Link}" AutomationProperties.Name="更多" ToolTip="4:3 拉伸、游戏自启、备份、诊断与设置">
           <StackPanel Orientation="Horizontal">
             <Path x:Name="MoreGear" Style="{StaticResource Icon}" Stroke="#596D7E" Width="18" Height="18" Margin="0,0,6,0"
@@ -264,25 +264,27 @@
             </Grid>
           </Border>
           <Border x:Name="HomeDisplay" DockPanel.Dock="Right" Visibility="Collapsed" VerticalAlignment="Center"
-                  BorderBrush="{StaticResource Hairline}" BorderThickness="1,0,0,0" Padding="24,2,0,2" Width="246">
+                  BorderBrush="{StaticResource Hairline}" BorderThickness="1,0,0,0" Padding="20,1,0,1" Width="255">
             <StackPanel>
-              <DockPanel VerticalAlignment="Center">
-                <Path Style="{StaticResource Icon}" Stroke="#596D7E" Width="20" Height="20" Margin="0,0,10,0"
-                      StrokeThickness="1.5" VerticalAlignment="Center" Data="M3,3 H17 Q19,3 19,5 V13 Q19,15 17,15 H3 Q1,15 1,13 V5 Q1,3 3,3 Z M10,15 V18 M6,18 H14"/>
-                <TextBlock x:Name="HomeResolution" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"
-                           TextWrapping="Wrap" Text="正在读取…"/>
+              <DockPanel>
+                <TextBlock Text="显示方案" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                <Button x:Name="HomeScheme" MinHeight="33" Padding="10,4" HorizontalContentAlignment="Stretch"
+                        AutomationProperties.Name="选择显示方案" ToolTip="选择游戏拉伸或恢复原生显示，不切换模式">
+                  <Grid Width="132">
+                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Icon}" Stroke="#596D7E"
+                          StrokeThickness="1.5" Data="M0,0 L5,5 10,0"/>
+                    <TextBlock x:Name="HomeStretch" Margin="0,0,16,0" TextTrimming="CharacterEllipsis"
+                               FontWeight="SemiBold" Text="正在核对" VerticalAlignment="Center"/>
+                  </Grid>
+                </Button>
               </DockPanel>
-              <DockPanel Margin="0,8,0,0" LastChildFill="False" ToolTip="仅显示本工具管理的 4:3 拉伸状态">
-                <Path Style="{StaticResource Icon}" Stroke="#596D7E" Width="20" Height="20" Margin="0,0,10,0"
-                      StrokeThickness="1.5" VerticalAlignment="Center" Data="M2,6 V2 H6 M14,2 H18 V6 M2,14 V18 H6 M14,18 H18 V14 M4,10 H16 M7,7 L4,10 7,13 M13,7 L16,10 13,13"/>
-                <TextBlock Foreground="{StaticResource Muted}" Width="76" VerticalAlignment="Center" Text="4:3 拉伸"/>
-                <TextBlock x:Name="HomeStretch" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Text="正在核对"/>
+              <DockPanel Margin="0,8,0,0">
+                <TextBlock Text="分辨率" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="HomeResolution" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="正在读取…"/>
               </DockPanel>
-              <DockPanel Margin="0,8,0,0" LastChildFill="False" ToolTip="在「更多」中的「设置」修改登录核对选项">
-                <Path Style="{StaticResource Icon}" Stroke="#596D7E" Width="20" Height="20" Margin="0,0,10,0"
-                      StrokeThickness="1.5" VerticalAlignment="Center" Data="M11,1 L3,11 H9 L8,19 17,8 H10 Z"/>
-                <TextBlock Foreground="{StaticResource Muted}" Width="76" VerticalAlignment="Center" Text="极简启动"/>
-                <TextBlock x:Name="HomeMinimal" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{StaticResource Muted}" Text="正在核对"/>
+              <DockPanel Margin="0,6,0,0">
+                <TextBlock Text="刷新率" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="HomeRate" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="正在读取…"/>
               </DockPanel>
             </StackPanel>
           </Border>
@@ -292,6 +294,11 @@
               <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#8FA5B1" Margin="0,2,8,0"/>
               <TextBlock x:Name="RunSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Text="正在检查运行状态…"/>
             </DockPanel>
+            <StackPanel Orientation="Horizontal" Margin="1,5,0,0" Visibility="{Binding Visibility,ElementName=HomeDisplay}"
+                        ToolTip="可在更多 → 设置中修改登录核对选项">
+              <TextBlock Text="极简启动" Foreground="{StaticResource Muted}" FontSize="13"/>
+              <TextBlock x:Name="HomeMinimal" Margin="8,0,0,0" FontSize="13" Text="正在核对"/>
+            </StackPanel>
           </StackPanel>
         </DockPanel>
         <Border x:Name="LegacyNote" Margin="0,10,0,0" Background="#FEEDD6" CornerRadius="7" Padding="12,8" Visibility="Collapsed">

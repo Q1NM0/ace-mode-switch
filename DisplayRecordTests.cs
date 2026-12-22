@@ -47,6 +47,7 @@ namespace LocalAceSwitch
             foreach(var change in new Action<DisplayRecord>[] {
                 r=>r.Monitor=@"ROOT\OTHER\1", r=>r.Link=Link.Replace("UID1","UID2"),
                 r=>r.Link=new string('x',129), r=>r.Scale=4,
+                r=>r.Scheme="a\nb",r=>r.Scheme=new string('x',65),
                 r=>r.Original.Hz=1, r=>r.Target.Hz=500, r=>r.Target.X=0, r=>r.Target.Y=UInt32.MaxValue,
                 r=>r.Original.Orientation=1, r=>r.Original.Flags=2
             })
@@ -62,6 +63,11 @@ namespace LocalAceSwitch
             string path=Path.Combine(folder,DisplayRecord.FileName);
             var custom=Sample();
             custom.Target.X=1440;
+            custom.Scheme="星河";
+            store.Save(custom);
+            Require(store.Read().Scheme=="星河" && custom.Matches(store.Read()),"scheme title");
+            store.Delete(custom);
+            custom.Scheme=null;
             store.Save(custom);
             Require(custom.Matches(store.Read()),"custom mode restore point");
             store.Delete(custom);

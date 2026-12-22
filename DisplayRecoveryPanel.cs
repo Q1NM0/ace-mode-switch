@@ -109,6 +109,24 @@ namespace LocalAceSwitch
                 failed ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
 
+        // A request from another process can only open the review UI.
+        // Never queue a device write behind an in-progress switch or a modal dialog.
+        internal void OpenDisplayRecovery()
+        {
+            if(!BringBack())
+            {
+                if(!closed) SetMessage("请先完成当前操作，再恢复显示设置。",false);
+                return;
+            }
+            if(!RefreshDisplayRecord())
+            {
+                SetMessage("当前账户没有待恢复的拉伸记录。未更改显示设置。",false);
+                return;
+            }
+            try { RecoverySheet(savedDisplay,displayProblem).ShowDialog(); }
+            finally { if(!closed) RefreshDisplayRecord(); }
+        }
+
         // From the home screen the normal path needs just one click.
         private async Task RestoreHome()
         {

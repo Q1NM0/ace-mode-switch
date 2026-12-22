@@ -421,6 +421,16 @@ namespace LocalAceSwitch
             }
         }
 
+        private static byte[] Release(RSACryptoServiceProvider rsa,string version,bool setup,byte[] payload)
+        {
+            string digest;
+            using(var sha=SHA256.Create()) digest=BitConverter.ToString(sha.ComputeHash(payload)).Replace("-","");
+            return Sign(rsa,(setup?"ACE-MODE-SHARE-X64-V1":"ACE-MODE-X64-V1")+"\n"+version+
+                "\nACE-Mode-Switch-"+version+(setup?"-x64.exe":"-x64.msi")+"\n"+
+                payload.Length.ToString(CultureInfo.InvariantCulture)+"\n"+digest+"\n"+
+                Convert.ToBase64String(Encoding.UTF8.GetBytes("独立测试"))+"\n");
+        }
+
         private static void Offline(RSACryptoServiceProvider rsa,string key,string folder)
         {
             var path=Path.Combine(folder,"setup.zip");
@@ -440,6 +450,9 @@ namespace LocalAceSwitch
             names[1]="先读我.txt";
             WriteZip(path,names,docs);
             Check(import().All(x=>x==RuleBundle.Result.Identical),"Repeated offline import");
+            var old=RuleBundle.Read(path,key,CancellationToken.None);
+            Check(old.Setup==null,"unsigned legacy setup offered");
+            Reject<InvalidOperationException>(()=>old.InstallerFor(new Version(4,25,0)),"legacy installer");
             var cancelled=new CancellationToken(true);
             Reject<OperationCanceledException>(()=>RuleBundle.Read(path,key,cancelled),"cancelled archive");
             var profile=docs[4];
@@ -473,6 +486,36 @@ namespace LocalAceSwitch
                 new RuleCache(folder,key,RuleChannel.Launchers).Current.Revision==12,
                 "Mixed ZIP revisions incorrectly handled");
             Console.WriteLine("PASS both ZIP layouts, signed activation, no extraction, conflicts, invalid archives and older channels");
+            names=names.Concat(new[]{"share.txt","latest.txt"}).ToArray();
+            names[0]="ACE-Mode-Switch-4.30-x64.exe";
+            docs=docs.Concat(new[]{Release(rsa,"4.30.0",true,docs[0]),Release(rsa,"4.30.0",false,new byte[]{5})}).ToArray();
+            WriteZip(path,names,docs);
+            Check(import().All(x=>x==RuleBundle.Result.Identical || x==RuleBundle.Result.Older),
+                "Full offline bundle should still support independent rule updates");
+            var full=RuleBundle.Read(path,key,CancellationToken.None);
+            Check(full.Setup.Version==new Version(4,30,0) && full.Setup.FileName=="ACE-Mode-Switch-4.30.0-x64.exe",
+                "signed canonical name required");
+            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,30,0,0)),"same-version software install");
+            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,31,0)),"software downgrade");
+            names[0]="ACE-Mode-Switch-4.30.0-x64.exe";
+            WriteZip(path,names,docs);
+            Check(RuleBundle.Read(path,key,CancellationToken.None).Setup.Version==full.Setup.Version,
+                "exported three-part release file name");
+            foreach(int index in new[]{0,2,3,4,5,6})
+            {
+                docs[index][0]^=1;
+                WriteZip(path,names,docs);
+                Reject<InvalidDataException>(()=>import(),"changed archive part "+index);
+                docs[index][0]^=1;
+            }
+            docs[6]=Release(rsa,"4.31.0",false,new byte[]{5});
+            WriteZip(path,names,docs);
+            Reject<InvalidDataException>(()=>import(),"two different signed versions");
+            var payload=full.InstallerFor(new Version(4,29,0,0));
+            Check(payload.SequenceEqual(docs[0]),"ZIP changed after review");
+            payload[0]^=1;
+            Reject<InvalidDataException>(()=>full.InstallerFor(new Version(4,29,0)),"changed bytes before staging");
+            Console.WriteLine("PASS two signed manifests, installer and rule tamper, no downgrade, legacy and complete bundles");
         }
 
         private static void ValidateFolder(string folder)

@@ -10,6 +10,7 @@ namespace LocalAceSwitch
     {
         internal GameInfo Game;
         internal bool Enabled, NativeOn, ManagedOn, Available, Shared;
+        internal bool AuditPartial;
         internal int VendorCount;
         internal string Key, Description, Command;
         internal Plan Change;
@@ -23,15 +24,20 @@ namespace LocalAceSwitch
                     GameStartup.IsExtra(Key) ? Key.Substring(GameStartup.Prefix.Length) : null;
             }
         }
-        internal string VendorNotice
+        // Additional evidence is never part of a write plan or eligibility check.
+        internal string[] OtherSources=new string[0];
+        internal int VendorTotal { get { return VendorCount+OtherSources.Length; } }
+        internal string VendorNotice { get { return NoticeFor(ManagedOn); } }
+        internal string NoticeFor(bool selected)
         {
-            get
-            {
-                if(VendorCount==0) return null;
-                if(Shared) return "共用启动器已设为登录时打开，日常模式也可能启动。";
-                return ManagedOn || VendorCount>1 ? "有多个启动来源，ACE 模式下可能重复打开。" :
-                    "启动器已设为登录时打开，日常模式也可能启动。";
-            }
+            if(VendorTotal==0) return null;
+            var labels=new List<string>();
+            if(VendorCount>0) labels.Add("Windows 登录项");
+            labels.AddRange(OtherSources.Distinct());
+            string from=String.Join("、",labels)+" · ";
+            if(Shared) return from+"共用启动器可能自行打开，请在平台中核对。";
+            return from+(selected || VendorTotal>1 ? "有多个启动来源，可能重复打开。" :
+                "日常模式下启动器也可能打开。");
         }
     }
 
@@ -43,11 +49,11 @@ namespace LocalAceSwitch
         private readonly HashSet<string> changed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         internal GameChoices(IEnumerable<StartupOption> items)
         {
-            Items=items.Where(o=>o.Game!=null && (o.Available || o.VendorCount!=0)).ToArray();
+            Items=items.Where(o=>o.Game!=null && (o.Available || o.VendorTotal!=0)).ToArray();
         }
         internal static GameChoices Load()
         {
-            try { return new GameChoices(GameStartup.SwitchOptions(new SystemStore())); }
+            try { return new GameChoices(StartupSources.Annotate(GameStartup.SwitchOptions(new SystemStore()))); }
             catch(Exception) { return null; } // An optional scan must not prevent switching.
         }
         internal bool Covers(Edit edit)
@@ -348,7 +354,7 @@ namespace LocalAceSwitch
 
         internal static List<StartupOption> Scan(string folder = null)
         {
-            return ScanEntries(new SystemStore(),folder,false);
+            return StartupSources.Annotate(ScanEntries(new SystemStore(),folder,false));
         }
         internal static List<StartupOption> SwitchOptions(SystemStore store)
         {
@@ -396,7 +402,7 @@ namespace LocalAceSwitch
             try
             {
                 Engine.WithLock(delegate {
-                    var valid = Scan().SingleOrDefault(item => item.Key == choice.Key);
+                    var valid = ScanEntries(new SystemStore(),null,false).SingleOrDefault(item => item.Key == choice.Key);
                     if (valid == null || valid.Shared != choice.Shared || (valid.Game == null) != (choice.Game == null) ||
                         (valid.Game != null && (!Same(valid.Game.Root,choice.Game.Root) || !Same(valid.Game.Launcher,choice.Game.Launcher))))
                         throw new InvalidOperationException("安装记录发生变化或未登记，未写入设置。");

@@ -136,10 +136,9 @@ namespace LocalAceSwitch
             }
         }
 
-        internal static RuleBundle.Result[] ImportShare(string path,CancellationToken token)
+        internal static RuleBundle.Result[] ImportShare(RuleBundle bundle,CancellationToken token)
         {
             if (!InstallLocation.IsInstalled) throw new InvalidOperationException("请从已安装的主程序导入。");
-            var bundle=RuleBundle.Read(path,FeedKey.Xml,token);
             RuleBundle.Result[] results=null;
             Engine.WithLock(delegate {
                 lock(AccountData.ProfileGate)
@@ -148,6 +147,31 @@ namespace LocalAceSwitch
                 }
             });
             return results;
+        }
+
+        // Called only after explicit consent and successful rule cache updates.
+        // Validate the protected update folder before staging. Re-read and hold
+        // the actual file until Windows opens it. No ZIP paths reach Process.Start.
+        internal static void StartOfflineUpgrade(RuleBundle bundle)
+        {
+            if(!InstallLocation.IsInstalled) throw new InvalidOperationException("请打开已安装的主程序。");
+            var bytes=bundle.InstallerFor(UpdateClient.Current);
+            string root=InstallLocation.DataFolder;
+            BackupCatalog.AtRoot(root);
+            RegistrationArchive.CheckProtected(root,true);
+            string cache=Path.Combine(root,"Updates");
+            Directory.CreateDirectory(cache);
+            RegistrationArchive.CheckProtected(cache,true);
+            string path=UpdateClient.Stage(root,bundle.Setup,bytes);
+            RegistrationArchive.CheckProtected(path,false);
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                UpdateFeed.VerifyPackage(file,bundle.Setup);
+                using(var installer=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo {
+                    FileName=path, WorkingDirectory=Environment.SystemDirectory, UseShellExecute=false
+                }))
+                    if(installer==null) throw new IOException("无法启动离线安装程序。");
+            }
         }
 
         private static void Publish(RuleChannel channel,RuleDocument saved)
