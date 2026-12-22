@@ -230,13 +230,13 @@ namespace LocalAceSwitch
         }
 
         internal static string Describe() { return Inspect().Report(); }
-        internal static void Apply(Mode mode, Plan preview,Action saveOption=null)
+        internal static void Apply(Mode mode, Plan preview,Action saveOption=null,GameChoices games=null)
         {
             if (preview == null || preview.Issues.Count != 0 || preview.Edits.Count == 0)
                 throw new InvalidOperationException("没有可以应用的变更。");
             try
             {
-                WithLock(() => Commit(new SystemStore(),mode,preview,true,saveOption));
+                WithLock(() => Commit(new SystemStore(),mode,preview,true,saveOption,games));
                 Activity.Log("切换成功", Name(mode) + "，" + preview.Edits.Count + " 项配置");
             }
             catch (Exception failure)
@@ -400,10 +400,13 @@ namespace LocalAceSwitch
                 "登记与文件检查结果不一致。请刷新状态，核对「故障诊断」。");
             plan.Check(report.CanPause, report.ServiceAccessDenied ? DeniedStatus : report.Unknown ? UnknownUse : Occupied);
         }
-        internal static void Commit(SystemStore store, Mode mode, Plan preview, bool protect = false,Action saveOption=null)
+        internal static void Commit(SystemStore store, Mode mode, Plan preview, bool protect = false,Action saveOption=null,GameChoices games=null)
         {
             if (preview.OpenClient && !ClientInfo.VerifyPublisher(preview.ClientPath))
                 throw new InvalidOperationException("无法验证启动器签名，未修改配置。");
+            // Complete potentially slow installation and signature checks first,
+            // then recheck mode settings and game occupancy just before writing.
+            var refreshed=mode==Mode.Ace && games!=null && games.Changed ? GameStartup.SwitchOptions(store) : null;
             Plan plan = Build(store, mode, preview.OpenClient);
             if (plan.Edits.Count > 0)
             {
@@ -418,6 +421,7 @@ namespace LocalAceSwitch
             }
             if (!preview.Matches(plan))
                 throw new InvalidOperationException("预览后配置已发生变化，本次未写入。请重新核对变更。");
+            if(refreshed!=null) games.Merge(plan,refreshed);
             var changes = protect ? Baseline.WithBackup(store,plan) : plan;
             if (protect && plan.Edits.Count > 0 && changes.Issues.Count == 0)
             {
@@ -532,7 +536,7 @@ namespace LocalAceSwitch
         }
         internal string ReportWithStatus(string status)
         {
-            return "ACE 模式切换 4.26　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
+            return "ACE 模式切换 4.27　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
                 "\r\n状态　" + status + "\r\n本次开机\r\nACE 预启动驱动　" + Driver +
                 "\r\nACE 托盘　" + Tray + "\r\n内存完整性　" + Integrity +
                 "\r\nACE 安装检查　" + Duplicates.Summary +

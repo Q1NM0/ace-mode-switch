@@ -59,7 +59,7 @@ namespace LocalAceSwitch
         private static void ConfirmCopy(AccountData original, AccountData copied)
         {
             if (original.CheckOnLaunch != copied.CheckOnLaunch ||
-                !original.ReadStretch().SequenceEqual(copied.ReadStretch()) ||
+                !original.ReadDisplayPreferences().SequenceEqual(copied.ReadDisplayPreferences()) ||
                 !(original.ReadBackup() ?? new byte[0]).SequenceEqual(copied.ReadBackup() ?? new byte[0]) ||
                 !original.ReadRecent().SequenceEqual(copied.ReadRecent()))
                 throw new IOException("数据校验失败，未切换位置。");

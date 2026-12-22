@@ -68,13 +68,14 @@ namespace LocalAceSetup
                 string data = First(maintenance ? "" : session["ACEDATADIR"], oldData, LocationRules.DefaultData);
                 if (!maintenance)
                 {
-                    LocationRules.Check(program,data);
+                    bool upgrading = !String.IsNullOrEmpty(session["ACE_OLDER"]);
+                    string notes = InstallPreflight.Check(program,data,upgrading);
+                    if (!String.IsNullOrEmpty(notes)) session.Log("ACE_PREFLIGHT_NOTICE " + notes);
                     program = LocationRules.Clean(program);
                     data = LocationRules.Clean(data);
                     // Quiet installs skip ChooseLocations. Apply the same defaults here,
                     // without overwriting an explicit choice from the dialog or command line.
                     string request = session["ACEDESKTOP"];
-                    bool upgrading = !String.IsNullOrEmpty(session["ACE_OLDER"]);
                     bool registered = upgrading && LocationRules.Registered("DesktopShortcut") == "1";
                     bool shortcut = LocationDialog.DesktopRequested(request, upgrading, registered);
                     if (shortcut && !CanCreateShortcut(registered))
@@ -97,6 +98,11 @@ namespace LocalAceSetup
                 session["AppFolder"] = program + "\\";
                 session["DataFolder"] = data + "\\";
                 return ActionResult.Success;
+            }
+            catch (PreflightException ex)
+            {
+                session.Log("ACE_LOCATION_FAILED " + ex.Code + " " + ex.Message);
+                return ActionResult.Failure;
             }
             catch (Exception ex)
             {

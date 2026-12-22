@@ -624,34 +624,71 @@ namespace LocalAceSwitch
         {
             return ConfirmMode(target,plan,null);
         }
+        private sealed class SwitchOptions
+        {
+            internal bool Restart;
+            internal GameChoices Games;
+        }
         private Window ConfirmMode(Mode target,Plan plan,SwitchStretch choice)
         {
-            bool pause = target == Mode.Daily;
-            var rows = new StackPanel();
-            rows.Children.Add(Line(pause
-                ? "将通过 Windows 启动设置暂停已核实的 ACE 驱动、服务和托盘的后续启动。游戏自启选择会保留。"
-                : "将恢复 ACE 启动设置。预启动驱动随系统加载，游戏按「游戏自启」中的选择启动。", Ink));
-            if(!pause) OfferStretch(rows,choice);
+            return ReviewSwitch(target,plan,choice,new SwitchOptions { Games=GameChoices.Load() });
+        }
+        private Window ReviewSwitch(Mode target,Plan plan,SwitchStretch choice,SwitchOptions options)
+        {
+            bool pause=target==Mode.Daily;
+            var rows=new StackPanel();
+            if(!pause)
+            {
+                OfferStretch(rows,choice);
+                if(savedDisplay!=null)
+                    Note(rows,"已保留拉伸。监视器可能保持禁用，重启后有黑屏风险。",true);
+            }
             else if(savedDisplay!=null)
                 Note(rows,"保存后自动"+(savedDisplay.Enable?"启用原监视器，":"")+"恢复 "+savedDisplay.Original+
                     (savedDisplay.Scale!=0?" 和原缩放。":"。"),false);
-            else if(displayProblem!=null)
-                Note(rows,"无法读取上次拉伸记录。保存后请在首页核对显示设置。",true);
-            Note(rows, "不同版本的组件可能不同。无法确认的组件保持不变，已运行的组件不会被强制停止。", false);
-            if (plan.CoverageWarning) Note(rows, "部分项目无法核实，已跳过。可在「故障诊断」中查看详情。", true);
-            if (plan.MissingNotice != null) Note(rows,plan.MissingNotice,false);
-            Note(rows, state.MinimalStartup ?
-                (plan.Restart ? "保存后请手动重启电脑，重启后打开工具核对。" : "已开启极简启动，请在下次登录后打开工具核对。") :
-                plan.Restart ? "保存后请手动重启电脑，再登录核对。工具不会自动重启。" :
-                "部分更改可能需要重启电脑。工具不会自动重启。", true);
-            var heading = Line("即将更改 " + plan.Edits.Count + " 项", Ink, true);
-            heading.Margin = new Thickness(0,16,0,4);
-            rows.Children.Add(heading);
-            foreach (Edit edit in plan.Edits) ChangeRow(rows,edit,plan.Edits.Count > 4);
-            Note(rows, state.HasBackup ? "已保留原设置备份。" : "应用前会自动备份原设置。", false);
-            return Sheet(pause ? "确认应用日常模式" : "确认应用 ACE 模式",
-                "无需手动退出 ACE 托盘。若仍在对局，请取消本次操作。", rows, "确认应用",
-                !pause && choice!=null ? new Action<Button>(choice.Bind) : null);
+            if(displayProblem!=null)
+                Note(rows,"无法读取上次拉伸记录。请在首页核对显示设置，暂不自动重启。",true);
+            if(plan.CoverageWarning) Note(rows,"已跳过无法核实的项目，可在「故障诊断」查看。",true);
+
+            OfferGames(rows,options.Games,target);
+            var reboot=new CheckBox { Name="RestartAfterApply",Content="应用成功后重启电脑",
+                Foreground=Ink, IsChecked=false, IsEnabled=displayProblem==null && (pause || savedDisplay==null || savedDisplay.Persistent),
+                Margin=new Thickness(1,12,0,5),VerticalContentAlignment=VerticalAlignment.Center };
+            rows.Children.Add(reboot);
+            var summary=Line("",Muted);
+            rows.Children.Add(summary);
+            var details=new StackPanel { Visibility=Visibility.Collapsed };
+            Button expand=null;
+            expand=Command("查看变更明细",delegate {
+                bool open=details.Visibility!=Visibility.Visible;
+                details.Visibility=open ? Visibility.Visible : Visibility.Collapsed;
+                expand.Content=open ? "收起变更明细" : "查看变更明细";
+            });
+            expand.Margin=new Thickness(0,13,0,0);
+            rows.Children.Add(expand);
+            rows.Children.Add(details);
+            Note(details,"无需手动退出 ACE 托盘。无法确认的组件保持不变，已运行的组件不会被强制停止。",false);
+            if(plan.MissingNotice!=null) Note(details,plan.MissingNotice,false);
+            foreach(Edit edit in plan.Edits)
+                if(!edit.GameTransfer || pause || options.Games==null || !options.Games.Covers(edit))
+                    ChangeRow(details,edit,true);
+            Note(details,state.HasBackup ? "已保留原设置备份。" : "应用前会自动备份原设置。",false);
+            return Sheet(pause ? "切换到日常模式" : "切换到 ACE 模式",
+                pause ? "暂停 ACE 和本工具的游戏自启，保留你的选择。" : "恢复 ACE 启动设置。请先结束对局。",rows,"确认应用",
+                delegate(Button ok) {
+                    if(!pause && choice!=null) choice.Bind(ok);
+                    Action sync=delegate {
+                        options.Restart=reboot.IsEnabled && reboot.IsChecked==true;
+                        ok.Content=options.Restart ? "确认应用并重启" : "确认应用";
+                        summary.Foreground=options.Restart ? Alert : Muted;
+                        summary.Text=options.Restart ? "请先保存工作，核对成功后将立即重启。"+(state.MinimalStartup ? "极简启动已开启。":"")
+                            : (plan.Restart ? "保存后需手动重启。":"")+
+                              (state.MinimalStartup ? "极简启动已开启，登录后可打开工具核对。" : "下次登录时自动核对一次。");
+                    };
+                    reboot.Checked+=delegate { sync(); };
+                    reboot.Unchecked+=delegate { sync(); };
+                    sync();
+                });
         }
 
         private async Task ApplySelected()
@@ -668,18 +705,23 @@ namespace LocalAceSwitch
             if (!await PrepareSwitch(target) || closed || !CanApply || selected != target) return;
             Plan approved = Current;
             SwitchStretch choice=null;
-            if(target==Mode.Ace)
+            var options=new SwitchOptions();
+            SetBusy(true);
+            try
             {
-                SetBusy(true);
-                try { choice=await Task.Run(()=>SwitchStretch.Load()); }
-                finally { if(!closed) SetBusy(false); }
-                if(closed || selected!=target || approved!=Current || !CanApply) return;
+                await Task.Run(delegate {
+                    options.Games=GameChoices.Load();
+                    if(target==Mode.Ace) choice=SwitchStretch.Load();
+                });
             }
-            if(target==Mode.Daily) RefreshDisplayRecord();
+            finally { if(!closed) SetBusy(false); }
+            if(closed || selected!=target || approved!=Current || !CanApply) return;
+            RefreshDisplayRecord();
             // Use exactly the restore point described in the confirmation.
+            var retained=target==Mode.Ace ? savedDisplay : null;
             var restore=target==Mode.Daily ? savedDisplay : null;
             string restoreError=target==Mode.Daily ? displayProblem : null;
-            if (ConfirmMode(target,approved,choice).ShowDialog()!=true || closed) return;
+            if (ReviewSwitch(target,approved,choice,options).ShowDialog()!=true || closed) return;
             applying = true;
             SetBusy(true);
             string result=null;
@@ -700,7 +742,7 @@ namespace LocalAceSwitch
                     Action saveOption=choice!=null && (stretch || choice.Changed) ? new Action(choice.Save) : null;
                     Action recover=restore==null ? null : new Action(()=>RecoverDisplay(restore));
                     var issue=await Task.Run(()=>RetainedDisplay.Commit(target==Mode.Daily,
-                        ()=>Engine.Apply(target,approved,saveOption),recover));
+                        ()=>Engine.Apply(target,approved,saveOption,options.Games),recover));
                     committed=true;
                     if(issue!=null) restoreError=issue.Message;
                     if(restoreError!=null) result="日常模式已保存，显示设置尚未确认恢复。请在首页核对后重试。";
@@ -717,12 +759,37 @@ namespace LocalAceSwitch
                 try { await Task.Run(()=>choice.Rollback()); }
                 catch(Exception e) { result="未确认显示设置已恢复，请在首页重试。"+e.Message; }
             }
+            string restartError=null;
+            if(committed && options.Restart && restoreError==null && !closed)
+            {
+                try
+                {
+                    SetMessage("正在核对模式与显示设置…",false);
+                    var now=await Task.Run(()=>Engine.Inspect());
+                    var expected=stretch ? choice.ExpectedRecord : retained;
+                    var actual=DisplayRecord.Read();
+                    bool displayOk=expected==null ? actual==null && !stretch :
+                        expected.Persistent && expected.Enable && expected.Matches(actual) &&
+                        MonitorDevice.List().Count(m=>m.Id==expected.Monitor && m.Problem==22)==1;
+                    bool modeOk=now.Saved==target && !now.LegacyDaily && (!approved.Restart || now.Waiting ||
+                        (target==Mode.Ace && now.Driver=="已停止"));
+                    bool idle=!now.Components.GameActive && !now.Components.GameUncertain;
+                    if(!closed && TrySwitchRestart(options.Restart,committed,modeOk,displayOk,idle,RequestRestart))
+                        result="已向 Windows 提交重启请求。";
+                    else restartError=!displayOk ? "监视器或恢复记录已变化，请先核对画面。" :
+                        !idle ? "仍有游戏运行或状态未知，请先核对游戏状态。" : "启动配置已变化，请刷新后核对。";
+                }
+                catch(Exception e) { restartError=e.Message; }
+                if(restartError!=null) result="模式已保存，未重启电脑。"+restartError;
+            }
             applying=false;
             if(!closed)
             {
                 if(!committed && result!=null && !result.StartsWith("已取消",StringComparison.Ordinal))
                     MessageBox.Show(Window,result,"未能应用模式",MessageBoxButton.OK,MessageBoxImage.Warning);
                 await RefreshView(result);
+                if(!closed && restartError!=null)
+                    MessageBox.Show(Window,result,"已取消重启",MessageBoxButton.OK,MessageBoxImage.Warning);
                 if(!closed && committed && restoreError!=null)
                 {
                     SetMessage(result,true);
@@ -934,6 +1001,23 @@ namespace LocalAceSwitch
             catch (Exception) { SetMessage("剪贴板暂时不可用，请稍后再试。", true); }
         }
 
+        internal static bool TrySwitchRestart(bool requested,bool committed,bool modeOk,bool displayOk,bool idle,Action restartNow)
+        {
+            if(!requested || !committed || !modeOk || !displayOk || !idle) return false;
+            restartNow();
+            return true;
+        }
+        private static void RequestRestart()
+        {
+            string utility = System.IO.Path.Combine(Environment.SystemDirectory, "shutdown.exe");
+            using (Process request = Process.Start(new ProcessStartInfo(utility, "/r /t 0")
+                { UseShellExecute = false, CreateNoWindow = true }))
+            {
+                request.WaitForExit();
+                if (request.ExitCode != 0)
+                    throw new InvalidOperationException("Windows 未接受重启请求，返回码 " + request.ExitCode + "。");
+            }
+        }
         private async Task RestartComputer()
         {
             if (busy || !CanRestart) return;
@@ -963,14 +1047,7 @@ namespace LocalAceSwitch
                     SetMessage("启动配置发生了变化，已取消重启。请重新核对。", true);
                     return;
                 }
-                string utility = System.IO.Path.Combine(Environment.SystemDirectory, "shutdown.exe");
-                using (Process request = Process.Start(new ProcessStartInfo(utility, "/r /t 0")
-                    { UseShellExecute = false, CreateNoWindow = true }))
-                {
-                    request.WaitForExit();
-                    if (request.ExitCode != 0)
-                        throw new InvalidOperationException("Windows 未接受重启请求，返回码 " + request.ExitCode + "。");
-                }
+                RequestRestart();
                 SetMessage("已向 Windows 提交重启请求。", false);
             }
             catch (Exception e)

@@ -83,6 +83,37 @@ namespace LocalAceSwitch
             catch(InvalidOperationException e) { return e.Message; }
             throw new Exception("expected refusal");
         }
+        private static void CustomPlan()
+        {
+            var f=new Fake();
+            f.Modes.AddRange(new[]{Value(120,1440),Value(60,1440),Value(240,1440),
+                Value(144,1440,1080,16),Value(120,1024,768),Value(144,1366,768,32,2)});
+            var list=Display.ChoicesOn(f,Id);
+            Require(list.Count(x=>x.Resolution=="1440x1080")==1 &&
+                list.Single(x=>x.Resolution=="1440x1080").Hz==120 &&
+                !list.Any(x=>x.X==1366) && list.Any(x=>x.X==1024),"filtered resolution list");
+            Require(f.Tests==0 && f.Writes.Count==0 && f.Persists==0,"no display writes when choosing");
+            Refused(()=>Display.ProbeOn(f,Id,"1600x1200"));
+            Refused(()=>Display.ProbeOn(f,Id,"1440x1080\n"));
+            Require(f.TrialProbes==0,"no trial for a missing custom resolution");
+            var plan=Display.ProbeOn(f,Id,"1440x1080");
+            plan.ApplyPersistent();
+            Require(f.Now.Matches(Value(120,1440)) && f.Saved.Matches(f.Now),"exact custom dimensions");
+            Display.RestorePersistentOn(f,Id,plan.Link,plan.OriginalMode,plan.TargetMode);
+            Require(f.Now.Matches(plan.OriginalMode) && f.Saved.Matches(f.Now),"persistent custom restore");
+            var mismatch=Display.RecoveryInfoOn(f,Id,plan.Link,plan.OriginalMode,true);
+            Require(mismatch.Contains("分辨率　已恢复") && mismatch.Contains("刷新率　已恢复"),"restored details");
+            f.Saved.Hz=120;
+            mismatch=Display.RecoveryInfoOn(f,Id,plan.Link,plan.OriginalMode,true);
+            Require(mismatch.Contains("分辨率　已恢复") && mismatch.Contains("刷新率　待核对") &&
+                mismatch.Contains("120 Hz"),"separate persisted rate mismatch");
+            f.Now=Value(144,1440);
+            mismatch=Display.RecoveryInfoOn(f,Id,plan.Link,plan.OriginalMode,false);
+            Require(mismatch.Contains("分辨率　待核对") && mismatch.Contains("刷新率　已恢复"),"active pixels mismatch");
+            f.Paths=new string[0];
+            Refused(()=>Display.RecoveryInfoOn(f,Id,plan.Link,plan.OriginalMode,false));
+            Console.WriteLine("PASS per-screen custom mode eligibility, exact restore and component checks (mock)");
+        }
         private static void HomeReadout()
         {
             var f=new Fake { ExpectedName=null,Now=Value(720,1920,1080) };
@@ -620,7 +651,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }

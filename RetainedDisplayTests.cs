@@ -46,6 +46,20 @@ namespace LocalAceSwitch
                 Assert(String.Join(" ",calls)=="monitor display scale delete");
             }
             Console.WriteLine("PASS recovery order, every partial failure keeps a retry, clear only on success");
+            int reads=0;
+            Func<string> display=()=>{reads++;return "分辨率　已恢复\n刷新率　待核对";};
+            Func<bool> scale=()=>{reads++;return false;};
+            var missing=RetainedDisplay.Checks(()=>{throw new InvalidOperationException();},display,scale);
+            Assert(missing.Contains("监视器　待核对") && missing.Contains("刷新率　未核实") &&
+                missing.Contains("缩放　未核实") && reads==0);
+            var partial=RetainedDisplay.Checks(()=>{},display,scale);
+            Assert(partial.Contains("监视器　已启用") && partial.Contains("分辨率　已恢复") &&
+                partial.Contains("刷新率　待核对") && partial.Contains("缩放　待核对") && reads==2);
+            var manual=RetainedDisplay.Checks(()=>{},()=>{throw new Exception();},null);
+            Assert(manual.Contains("分辨率　未核实") && manual.Contains("缩放　未改动"));
+            var conflict=RetainedDisplay.Checks(()=>{},display,()=>{throw new Exception();});
+            Assert(conflict.Contains("缩放　未核实"));
+            Console.WriteLine("PASS independent display recovery checks and unavailable monitor guard");
         }
     }
 }

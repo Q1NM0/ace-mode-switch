@@ -122,6 +122,21 @@ namespace LocalAceSwitch
             data.WriteStretch(Game, Screen);
             Check(helper.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Second target did not replace first");
             byte[] valid = File.ReadAllBytes(path);
+            const string alternate=@"DISPLAY\OTHER\009";
+            Denied(()=>helper.RememberResolution(Screen,"1440x1080"));
+            Blocked(()=>data.RememberResolution(Screen,"1440x1080\n"), "Invalid screen mode");
+            data.RememberResolution(Screen,"1440x1080");
+            data.RememberResolution(alternate,"1280x960");
+            Check(helper.Resolution(Screen.ToLowerInvariant())=="1440x1080" &&
+                helper.Resolution(alternate)=="1280x960" && helper.ReadStretch().SequenceEqual(new[]{Game,Screen}),
+                "Per-monitor preferences or legacy game link lost");
+            data.WriteStretch(null,null);
+            Check(helper.Resolution(Screen)=="1440x1080" && helper.ReadStretch().Length==0,
+                "Remember size even when linkage is disabled");
+            data.WriteStretch(Game,Screen,"1024x768");
+            Check(helper.Resolution(Screen)=="1024x768" && helper.Resolution(alternate)=="1280x960",
+                "Changing one screen altered another");
+            valid=File.ReadAllBytes(path);
             foreach (var damaged in new[] { new byte[0], new byte[]{0,1,2}, new byte[4097], profile, recent,
                 StretchBytes(sid,2,Game,Screen,false), StretchBytes(sid,1,"bad",Screen,false),
                 StretchBytes(sid,1,Game,@"PCI\ABC\123",false), StretchBytes(sid,1,Game,Screen,true),
@@ -142,6 +157,8 @@ namespace LocalAceSwitch
             Check(copy.ReadStretch().Length==0,"Enabled auto-start from stale location before migration");
             copy.Migrate();
             Check(copy.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Location migration dropped preference");
+            Check(copy.Resolution(Screen)=="1024x768" && copy.Resolution(alternate)=="1280x960",
+                "Location migration dropped display resolution");
             copy.WriteStretch(null,null);
             copy.Migrate();
             Check(copy.ReadStretch().Length==0 && data.ReadStretch().SequenceEqual(new[]{Game,Screen}),

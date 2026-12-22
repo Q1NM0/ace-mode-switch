@@ -70,7 +70,7 @@ namespace LocalAceSwitch
             Button exit=null;
             var dialog=Sheet(login?"自启拉伸":"4:3 拉伸",login?
                 "将为「"+signIn.Game.Name+"」开启拉伸并临时禁用所选监视器。确认画面后启动游戏。":
-                "按需切到 1568 × 1080，匹配缩放后临时禁用所选监视器。",rows,null,null,b=>exit=b);
+                "默认 1568 × 1080。按监视器记住分辨率，匹配缩放后暂时禁用设备。",rows,null,null,b=>exit=b);
             dialog.ShowInTaskbar=true;
             dialog.ResizeMode=ResizeMode.CanMinimize;
             var session=new DisplayLaunch(MonitorDevice.Set);
@@ -89,6 +89,9 @@ namespace LocalAceSwitch
             names.Children.Add(single);
             header.Children.Add(names);
             rows.Children.Add(header);
+            var sizes=new ResolutionPicker();
+            StyleDisplayPickers(picker,sizes.Box);
+            rows.Children.Add(sizes.Box);
             ScreenMode mode=null;
             NvidiaScale scale=null;
             var summary=Line("",Accent,true);
@@ -115,6 +118,7 @@ namespace LocalAceSwitch
             foreach(var b in new[]{launch,manual,restoreButton}) buttons.Children.Add(b);
             rows.Children.Add(buttons);
             NameScope.SetNameScope(dialog,new NameScope());
+            dialog.RegisterName("StretchResolution",sizes.Box);
             dialog.RegisterName("StretchStart",launch);
             dialog.RegisterName("StretchManual",manual);
             dialog.RegisterName("StretchClose",exit);
@@ -144,12 +148,14 @@ namespace LocalAceSwitch
                 reminder.Visibility=disabled ? Visibility.Collapsed : Visibility.Visible;
                 if(mode!=null)
                 {
+                    summary.Visibility=login || mode.IsTrial || disabled ? Visibility.Visible : Visibility.Collapsed;
                     summary.Text=mode.Description+(mode.IsTrial ? "  ·  临时新增" : "");
                     scaling.Text=automatic ? "全屏幕  ·  显示器缩放"+(scale.Original==1?"  ·  已匹配":"  ·  自动切换") :
                         "无法自动核对缩放，请先在显卡设置中选择全屏幕和显示器缩放。";
                 }
                 refreshList.IsEnabled=!finished && !active && !working;
                 picker.IsEnabled=!login && refreshList.IsEnabled;
+                sizes.Box.IsEnabled=picker.IsEnabled;
                 launch.Visibility=path!=null && !disabled ? Visibility.Visible : Visibility.Collapsed;
                 launch.IsEnabled=canBegin && ready;
                 manual.Visibility=disabled || finished ? Visibility.Collapsed : Visibility.Visible;
@@ -173,6 +179,7 @@ namespace LocalAceSwitch
             };
             Action reload=delegate {
                 var previous=selectedDevice();
+                sizes.Reset();
                 selecting=true;
                 mode=null;
                 scale=null;
@@ -207,15 +214,23 @@ namespace LocalAceSwitch
                 {
                     try
                     {
-                        mode=ScreenMode.Probe(d.Id);
+                        mode=sizes.Resolve(d.Id,!login);
                         scale=NvidiaScale.ForDisplay(mode.DeviceName);
                         report("",false);
                     }
                     catch(Exception e) { mode=null; report(e.Message,true); }
                 }
-                else if(d!=null) report(d.Problem==22 ? "监视器已禁用" :
+                else sizes.Reset();
+                if(d!=null && d.Problem!=0) report(d.Problem==22 ? "监视器已禁用" :
                     "设备异常，请在设备管理器中核对。",d.Problem!=22);
                 render();
+            };
+            sizes.Changed=describe;
+            Func<Exception,string> failedRestore=error=>{
+                if(mode==null) return error.Message;
+                var current=new DisplayRecord {Monitor=mode.MonitorId,Link=mode.Link,Original=mode.OriginalMode,
+                    Scale=scale!=null && scale.NeedsRestore ? scale.Original : 0};
+                return DisplayChecks(current)+"\n\n"+error.Message;
             };
             approval.Checked+=delegate { render(); };
             approval.Unchecked+=delegate { render(); };
@@ -262,6 +277,8 @@ namespace LocalAceSwitch
                         throw new InvalidOperationException("已保留上次拉伸，请回到首页恢复。");
                     if(display==null || scalingPlan==null || (!scalingPlan.Supported && approval.IsChecked!=true))
                         throw new InvalidOperationException("请核对分辨率及缩放设置。");
+                    if(InstallLocation.IsInstalled && UserData.Current.Resolution(device.Id)!=sizes.Previous)
+                        throw new InvalidOperationException("拉伸分辨率选择已变化，请刷新后重试。");
                     report("正在应用 "+display.Description+"…",false);
                     await Task.Run(()=>session.Begin(device.Id,delegate {
                         display.Apply();
@@ -274,6 +291,7 @@ namespace LocalAceSwitch
                         {
                             display.VerifyTarget();
                             scalingPlan.Restore();
+                            scalingPlan.VerifyRestored();
                         }
                     }));
                     bool keep=KeepDisplay(dialog,display.Description,display.IsTrial,game);
@@ -292,12 +310,10 @@ namespace LocalAceSwitch
                     if(!restore && session.Active && !session.Confirmed)
                     {
                         try { session.Restore(); }
-                        catch(Exception retry) { report(retry.Message+" 请重试恢复。",true); return; }
+                        catch(Exception retry) { report(failedRestore(retry)+" 请重试恢复。",true); return; }
                     }
                     if(!session.Active) { reload(); describe(); }
-                    var prefix=session.Active && session.ReEnabled ? "监视器已重新启用。" :
-                        session.MonitorPending ? "尚未确认监视器已重新启用。" : "";
-                    report(prefix+e.Message,true);
+                    report(session.Active ? failedRestore(e) : e.Message,true);
                 }
                 finally
                 {
@@ -325,6 +341,11 @@ namespace LocalAceSwitch
                                 Enable=session.MonitorPending,
                                 Scale=scale!=null && scale.NeedsRestore?scale.Original:0
                             };
+                            if(!login && InstallLocation.IsInstalled && sizes.Previous!=mode.TargetMode.Resolution)
+                            {
+                                UserData.Current.RememberResolution(mode.MonitorId,mode.TargetMode.Resolution);
+                                sizes.Previous=mode.TargetMode.Resolution;
+                            }
                             session.Retain(record.Save);
                             retainedExit=true;
                         }
@@ -345,7 +366,7 @@ namespace LocalAceSwitch
                 try { session.Restore(); }
                 catch(Exception e)
                 {
-                    args.Cancel=MessageBox.Show(dialog,(session.ReEnabled ? "监视器已重新启用。" : "")+e.Message+
+                    args.Cancel=MessageBox.Show(dialog,failedRestore(e)+
                         (session.MonitorPending ? "\n请核对设备管理器中的监视器、分辨率和缩放。" : "\n请核对显示分辨率和缩放。")+"仍要关闭窗口吗？",
                         "无法确认恢复",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes;
                     render();

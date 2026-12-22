@@ -14,6 +14,7 @@ namespace LocalAceSwitch
         private static readonly StringComparer Same=StringComparer.OrdinalIgnoreCase;
         private static readonly object Gate=new object();
         private const uint Width=1568,Height=1080;
+        internal const string DefaultSize="1568x1080";
         private const int Attempts=16;
         internal readonly string Description;
         internal string DeviceName { get; private set; }
@@ -41,6 +42,7 @@ namespace LocalAceSwitch
             [FieldOffset(176)] internal uint Y;
             [FieldOffset(180)] internal uint Flags;
             [FieldOffset(184)] internal uint Hz;
+            internal string Resolution { get { return X+"x"+Y; } }
 
             internal bool Matches(Mode other)
             {
@@ -116,7 +118,32 @@ namespace LocalAceSwitch
             return original.Orientation==0 && modes.Any(x=>x.X>=Width && x.Y>=Height && x.Hz==original.Hz &&
                 x.Bits==original.Bits && x.Flags==original.Flags && x.Orientation==original.Orientation);
         }
-        private ScreenMode(Backend api,string id)
+        private static bool Usable(Mode mode,Mode before)
+        {
+            return mode.X>=mode.Y && mode.Y>0 && mode.X<=UInt16.MaxValue &&
+                mode.Bits==before.Bits && mode.Flags==before.Flags && mode.Orientation==before.Orientation &&
+                mode.Hz>=2 && mode.Hz<=before.Hz;
+        }
+        internal static Mode[] Choices(string id) { return ChoicesOn(new Windows(),id); }
+        internal static Mode[] ChoicesOn(Backend api,string id)
+        {
+            lock(Gate)
+            {
+                var route=Find(api,id);
+                var current=api.Current(route.Name);
+                var modes=api.Supported(route.Name);
+                if(!ValidOriginal(current) || !modes.Any(m=>m.Matches(current)))
+                    throw new InvalidOperationException("请核对原分辨率、刷新率与屏幕方向。");
+                var after=Find(api,id);
+                if(!Same.Equals(route.Name,after.Name) || !Same.Equals(route.Path,after.Path) ||
+                    !api.Current(after.Name).Matches(current))
+                    throw new InvalidOperationException("屏幕配置已变化，请重新选择。");
+                return modes.Where(m=>Usable(m,current) && (m.Resolution!=current.Resolution || m.Resolution==DefaultSize))
+                    .OrderByDescending(m=>m.Hz).GroupBy(m=>m.Resolution).Select(g=>g.First())
+                    .OrderByDescending(m=>m.Y).ThenByDescending(m=>m.X).ToArray();
+            }
+        }
+        private ScreenMode(Backend api,string id,string size)
         {
             var route=Find(api,id);
             backend=api;
@@ -129,10 +156,11 @@ namespace LocalAceSwitch
             var modes=api.Supported(DeviceName);
             if(!modes.Any(x=>x.Matches(original)))
                 throw new InvalidOperationException("无法确认原分辨率 "+original+" 仍受支持，未进行切换。");
-            var sized=modes.Where(x=>x.X==Width && x.Y==Height).ToArray();
-            target=sized.Where(x=>x.Bits==original.Bits &&
-                x.Orientation==original.Orientation && x.Flags==original.Flags && x.Hz>=2 && x.Hz<=original.Hz)
+            var sized=modes.Where(x=>x.Resolution==size).ToArray();
+            target=sized.Where(x=>Usable(x,original))
                 .OrderByDescending(x=>x.Hz).FirstOrDefault();
+            if(size!=DefaultSize && (target.Hz==0 || size==original.Resolution))
+                throw new InvalidOperationException("该分辨率与当前相同或已不可用，请重新选择。");
             if(sized.Length==0)
             {
                 if(!CanTry(modes)) throw new InvalidOperationException("原屏幕尺寸或方向不适合临时试用 1568 × 1080。");
@@ -149,10 +177,10 @@ namespace LocalAceSwitch
             if(!Read().Matches(original)) throw new InvalidOperationException("当前显示模式已变化，请刷新后再试。");
             Description=target.ToString();
         }
-        internal static ScreenMode Probe(string monitorId) { return ProbeOn(new Windows(),monitorId); }
-        internal static ScreenMode ProbeOn(Backend api,string monitorId)
+        internal static ScreenMode Probe(string monitorId,string size=DefaultSize) { return ProbeOn(new Windows(),monitorId,size); }
+        internal static ScreenMode ProbeOn(Backend api,string monitorId,string size=DefaultSize)
         {
-            lock(Gate) return new ScreenMode(api,monitorId);
+            lock(Gate) return new ScreenMode(api,monitorId,size);
         }
         private static bool ValidOriginal(Mode value)
         {
@@ -162,9 +190,7 @@ namespace LocalAceSwitch
         }
         internal static bool ValidSaved(Mode original,Mode target)
         {
-            return ValidOriginal(original) && target.X==Width && target.Y==Height &&
-                target.Hz>=2 && target.Hz<=original.Hz && target.Bits==original.Bits &&
-                target.Orientation==original.Orientation && target.Flags==original.Flags;
+            return ValidOriginal(original) && Usable(target,original);
         }
         // Do not probe a new stretch plan or trust a previous display number.
         // Re-bind to the exact saved instance and interface during recovery.
@@ -203,6 +229,35 @@ namespace LocalAceSwitch
         internal static string VerifiedName(string monitor,string link,Mode original,bool persistent=false)
         {
             return VerifiedNameOn(new Windows(),monitor,link,original,persistent);
+        }
+        // Fresh read after a failed restore. A driver may have changed the desktop
+        // without persisting it or vice versa. Do not mutate either during diagnosis.
+        internal static string RecoveryInfo(string monitor,string link,Mode original,bool persistent)
+        {
+            return RecoveryInfoOn(new Windows(),monitor,link,original,persistent);
+        }
+        internal static string RecoveryOutput(string monitor,string link)
+        {
+            lock(Gate)
+            {
+                var current=Find(new Windows(),monitor);
+                if(!Same.Equals(current.Path,link)) throw new InvalidOperationException("原显示路径已变化。");
+                return current.Name;
+            }
+        }
+        internal static string RecoveryInfoOn(Backend api,string monitor,string link,Mode original,bool persistent)
+        {
+            lock(Gate)
+            {
+                var current=new ScreenMode(api,monitor,link,original,original) { persistent=persistent }.RecoveryRead();
+                return "分辨率　"+Detail(original.Resolution,current.Active.Resolution,current.Stored.Resolution)+
+                    "\n刷新率　"+Detail(original.Hz+" Hz",current.Active.Hz+" Hz",current.Stored.Hz+" Hz");
+            }
+        }
+        private static string Detail(string desired,string active,string stored)
+        {
+            return active==desired && stored==desired ? "已恢复 "+desired :
+                "待核对　原 "+desired+"，当前 "+active+(stored==active?"":"，已保存 "+stored);
         }
         internal static string VerifiedNameOn(Backend api,string monitor,string link,Mode original,bool persistent=false)
         {

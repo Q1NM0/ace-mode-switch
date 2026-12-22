@@ -6,6 +6,8 @@ using System.Security.Principal;
 
 internal static class SetupPackage
 {
+    internal sealed class StagingSpaceException : IOException { }
+
     internal static string Command(string path, string log)
     {
         return "/i \"" + path + "\" /norestart /Liweamo! \"" + log + "\"";
@@ -27,6 +29,11 @@ internal static class SetupPackage
 
     internal static int Run(Stream payload, string digest, Func<string,int> start)
     {
+        return Run(payload,digest,start,drive => drive.AvailableFreeSpace);
+    }
+
+    internal static int Run(Stream payload, string digest, Func<string,int> start, Func<DriveInfo,long> free)
+    {
         if (payload == null || !payload.CanSeek || payload.Length < 1 || payload.Length > 32*1024*1024)
             throw new InvalidDataException();
         string temp = null;
@@ -35,6 +42,7 @@ internal static class SetupPackage
         catch (ArgumentException) {}
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         string userTemp = String.IsNullOrEmpty(local) ? null : Path.Combine(local,"Temp");
+        bool lowSpace = false;
         // Only staging may retry. A hash mismatch or an error after launching
         // Windows Installer must never cause a second installation.
         foreach (string root in new [] { temp, userTemp, local })
@@ -54,6 +62,11 @@ internal static class SetupPackage
                 for (DirectoryInfo d = new DirectoryInfo(root); d != null; d = d.Parent)
                     if ((d.Attributes & FileAttributes.ReparsePoint) != 0) { linked = true; break; }
                 if (linked) continue;
+                if (free(drive) < payload.Length)
+                {
+                    lowSpace = true;
+                    continue;
+                }
                 payload.Position = 0;
                 return Stage(root,payload,digest,delegate(string path) {
                     launched = true;
@@ -64,6 +77,7 @@ internal static class SetupPackage
             catch (IOException) { if (launched) throw; }
             catch (UnauthorizedAccessException) { if (launched) throw; }
         }
+        if (lowSpace) throw new StagingSpaceException();
         throw new IOException("No writable local setup folder.");
     }
 

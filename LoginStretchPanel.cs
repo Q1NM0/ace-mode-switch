@@ -58,16 +58,20 @@ namespace LocalAceSwitch
                 {
                     StartupOption game=null;
                     MonitorItem screen=null;
-                    var settings=LoginOptions(entries,saved,(g,m)=>{ game=g;screen=m; });
+                    string resolution=null;
+                    var settings=LoginOptions(entries,saved,(g,m,size)=>{ game=g;screen=m;resolution=size; });
                     settings.Owner=sheet;
                     if(settings.ShowDialog()!=true || closed) return;
                     Engine.WithLock(delegate {
+                        if(!corrupt && !UserData.Current.ReadStretch().SequenceEqual(saved))
+                            throw new InvalidOperationException("联动设置已变化，请重新确认。");
                         if(game==null)
                         {
                             if(screen!=null && atSwitch)
                             {
-                                ScreenMode.Probe(screen.Id);
-                                UserData.Current.WriteStretch("switch",screen.Id);
+                                if(ScreenMode.Probe(screen.Id,resolution).IsTrial)
+                                    throw new InvalidOperationException("切换时拉伸需要可保存的分辨率。");
+                                UserData.Current.WriteStretch("switch",screen.Id,resolution);
                             }
                             else UserData.Current.WriteStretch(null,null);
                             return;
@@ -80,8 +84,8 @@ namespace LocalAceSwitch
                             throw new InvalidOperationException("游戏或自启项已变化，请重新扫描。");
                         if(screen==null || !MonitorDevice.List().Any(x=>x.Problem==0 && x.Id==screen.Id))
                             throw new InvalidOperationException("目标监视器已变化，请重新选择。");
-                        ScreenMode.Probe(screen.Id);
-                        UserData.Current.WriteStretch(id,screen.Id);
+                        ScreenMode.Probe(screen.Id,resolution);
+                        UserData.Current.WriteStretch(id,screen.Id,resolution);
                     });
                     reloadGames=true;
                     sheet.Close();
@@ -101,7 +105,7 @@ namespace LocalAceSwitch
             filters.Children.Add(button);
         }
 
-        private Window LoginOptions(List<StartupOption> entries,string[] saved,Action<StartupOption,MonitorItem> capture)
+        private Window LoginOptions(List<StartupOption> entries,string[] saved,Action<StartupOption,MonitorItem,string> capture)
         {
             var body=new StackPanel();
             var enable=new CheckBox { Content="游戏自启时开启 4:3 拉伸", IsChecked=saved.Length==2,
@@ -113,6 +117,9 @@ namespace LocalAceSwitch
             body.Children.Add(games);
             body.Children.Add(Line("目标监视器",Muted));
             body.Children.Add(displays);
+            var sizes=new ResolutionPicker();
+            StyleDisplayPickers(games,displays,sizes.Box);
+            body.Children.Add(sizes.Box);
             var status=Line("",Muted);
             body.Children.Add(status);
             var note=Line("登录时请通过 Windows 授权。15 秒内未确认画面，将恢复显示设置并跳过该游戏。",Muted);
@@ -155,12 +162,15 @@ namespace LocalAceSwitch
             dialog.RegisterName("LoginOptIn",enable);
             dialog.RegisterName("LoginGame",games);
             dialog.RegisterName("LoginScreen",displays);
+            dialog.RegisterName("StretchResolution",sizes.Box);
             dialog.RegisterName("LoginSave",save);
             dialog.RegisterName("LoginStatus",status);
             System.Windows.Automation.AutomationProperties.SetName(games,"自启游戏");
             System.Windows.Automation.AutomationProperties.SetName(displays,"目标监视器");
             Action render=delegate {
                 bool on=enable.IsChecked==true;
+                string resolution=null;
+                sizes.Box.Visibility=Visibility.Collapsed;
                 games.IsEnabled=displays.IsEnabled=on;
                 note.Text=atSwitch && games.SelectedIndex==0 ? "切换到 ACE 时才会更改画面。保存后不改变当前显示。" :
                     "登录时请通过 Windows 授权。15 秒内未确认画面，将恢复显示设置并跳过该游戏。";
@@ -176,7 +186,10 @@ namespace LocalAceSwitch
                 {
                     try
                     {
-                        var display=ScreenMode.Probe(m.Id);
+                        var display=sizes.Resolve(m.Id,true);
+                        if(atSwitch && games.SelectedIndex==0 && display.IsTrial)
+                            throw new InvalidOperationException("切换时拉伸需要可保存的分辨率。");
+                        resolution=display.TargetMode.Resolution;
                         bool auto=NvidiaScale.ForDisplay(display.DeviceName).Supported;
                         status.Foreground=Accent;
                         status.Text=atSwitch && games.SelectedIndex==0 ? display.Description+"  ·  将在切换时再次确认" : display.Description+(auto?"  ·  显示器全屏缩放":"  ·  需手动核对缩放")+
@@ -185,8 +198,9 @@ namespace LocalAceSwitch
                     }
                     catch(Exception e) { status.Text=e.Message;status.Foreground=Alert; }
                 }
-                if(capture!=null) capture(on?g:null,on?m:null);
+                if(capture!=null) capture(on?g:null,on?m:null,resolution);
             };
+            sizes.Changed=render;
             enable.Checked+=delegate { render(); };
             enable.Unchecked+=delegate { render(); };
             games.SelectionChanged+=delegate { render(); };

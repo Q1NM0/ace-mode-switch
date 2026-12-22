@@ -50,6 +50,7 @@ namespace LocalAceSwitch
             Assert(current==1 && calls==1);
             change.Restore();
             change.Restore();
+            change.VerifyRestored();
             Assert(current==5 && calls==2);
             current=0;
             var manual=NvidiaScale.Capture(()=>current,write);
@@ -64,6 +65,7 @@ namespace LocalAceSwitch
             conflict.Apply();
             current=7;
             conflict.Restore();
+            Refused(conflict.VerifyRestored);
             Assert(current==7);
             Console.WriteLine("PASS NVIDIA display scaling, no-op, readback, rollback, external changes and manual fallback");
             if(args.Length==1 && args[0]=="--list")

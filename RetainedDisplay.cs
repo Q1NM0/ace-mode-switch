@@ -38,5 +38,27 @@ namespace LocalAceSwitch
             if(scale!=null) scale();
             clear();
         }
+
+        // Report only facts read back from the original device. Never query a
+        // replacement output, retry a write or remove a record from this path.
+        internal static string Checks(Action monitor,Func<string> display,Func<bool> scaling)
+        {
+            bool enabled=false;
+            string modes="分辨率　未核实\n刷新率　未核实";
+            string scale=scaling==null ? "未改动" : "未核实";
+            try { monitor(); enabled=true; }
+            catch(Exception) { }
+            if(enabled)
+            {
+                try { modes=display(); }
+                catch(Exception) { }
+                if(scaling!=null)
+                {
+                    try { scale=scaling() ? "已恢复" : "待核对"; }
+                    catch(Exception) { }
+                }
+            }
+            return "监视器　"+(enabled ? "已启用" : "待核对")+"\n"+modes+"\nNVIDIA 缩放　"+scale;
+        }
     }
 }

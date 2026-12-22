@@ -15,6 +15,16 @@ internal static class SetupPackageTests
         string expected;
         byte[] package = File.ReadAllBytes(args[0]);
         using (var sha = SHA256.Create()) expected = BitConverter.ToString(sha.ComputeHash(package)).Replace("-","");
+        int probes = 0;
+        try
+        {
+            SetupPackage.Run(new MemoryStream(package),expected,
+                delegate { throw new Exception("Low-space launch"); },
+                delegate { ++probes; return package.Length - 1L; });
+            throw new Exception("Full staging drives accepted");
+        }
+        catch (SetupPackage.StagingSpaceException) { Need(probes > 0); }
+        Console.WriteLine("PASS insufficient staging space prevents launch.");
         foreach (int result in new [] {0,1602,1603,1618,3010})
         {
             string cached = null;

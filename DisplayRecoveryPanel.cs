@@ -39,23 +39,50 @@ namespace LocalAceSwitch
             return false;
         }
 
+        private static string DisplayChecks(DisplayRecord saved)
+        {
+            return RetainedDisplay.Checks(
+                ()=>MonitorDevice.VerifyEnabled(saved.Monitor),
+                ()=>ScreenMode.RecoveryInfo(saved.Monitor,saved.Link,saved.Original,saved.Persistent),
+                saved.Scale==0 ? null : new Func<bool>(delegate {
+                    string output=ScreenMode.RecoveryOutput(saved.Monitor,saved.Link);
+                    var scale=NvidiaScale.ForDisplay(output);
+                    if(!scale.Supported || output!=ScreenMode.RecoveryOutput(saved.Monitor,saved.Link))
+                        throw new InvalidOperationException("无法核对原显卡输出。");
+                    return scale.Original==saved.Scale;
+                }));
+        }
         private static void RecoverDisplay(DisplayRecord saved)
         {
             if(saved==null || !saved.Matches(DisplayRecord.Read()))
                 throw new InvalidOperationException("恢复记录有变化，请刷新后重试。");
-            RetainedDisplay.Recover(
-                saved.Enable ? new Action(()=>MonitorDevice.Set(saved.Monitor,true)) : null,
-                delegate {
-                    if(saved.Persistent) ScreenMode.RestorePersistent(saved.Monitor,saved.Link,saved.Original,saved.Target);
-                    else ScreenMode.RestoreSaved(saved.Monitor,saved.Link,saved.Original,saved.Target);
-                },
-                saved.Scale==0 ? null : new Action(()=>NvidiaScale.RestoreSaved(
-                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent),saved.Scale)),
-                delegate {
-                    if(saved.Enable) MonitorDevice.VerifyEnabled(saved.Monitor);
-                    ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent);
-                    saved.Delete();
-                });
+            try
+            {
+                RetainedDisplay.Recover(
+                    saved.Enable ? new Action(()=>MonitorDevice.Set(saved.Monitor,true)) : null,
+                    delegate {
+                        if(saved.Persistent) ScreenMode.RestorePersistent(saved.Monitor,saved.Link,saved.Original,saved.Target);
+                        else ScreenMode.RestoreSaved(saved.Monitor,saved.Link,saved.Original,saved.Target);
+                    },
+                    saved.Scale==0 ? null : new Action(()=>NvidiaScale.RestoreSaved(
+                        ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent),saved.Scale)),
+                    delegate {
+                        MonitorDevice.VerifyEnabled(saved.Monitor);
+                        var output=ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent);
+                        if(saved.Scale!=0)
+                        {
+                            if(NvidiaScale.ForDisplay(output).Original!=saved.Scale)
+                                throw new InvalidOperationException("未确认 NVIDIA 已恢复原缩放。");
+                            if(ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent)!=output)
+                                throw new InvalidOperationException("显卡输出已变化，请重试。");
+                        }
+                        saved.Delete();
+                    });
+            }
+            catch(Exception error)
+            {
+                throw new InvalidOperationException(DisplayChecks(saved)+"\n\n"+error.Message,error);
+            }
         }
 
         // Standalone Start menu action. No main window, mode change, launch or update check.
@@ -74,7 +101,7 @@ namespace LocalAceSwitch
             catch(Exception e)
             {
                 failed=true;
-                message="未确认显示设置已恢复。"+e.GetBaseException().Message+
+                message="未确认显示设置已恢复。\n\n"+e.Message+
                     "\n\n请核对原监视器连接后重试。必要时在设备管理器中启用原监视器，再检查分辨率和显卡缩放。";
             }
             MessageBox.Show(message,"恢复显示设置",MessageBoxButton.OK,

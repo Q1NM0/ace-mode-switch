@@ -114,8 +114,13 @@ namespace LocalAceSwitch
             var current=read();
             if(current==0 || current==255) throw new InvalidOperationException("无法确认原缩放模式，请重新核对。");
             // Do not overwrite a third-party change made since the game started.
+            if(current!=Original && current!=MonitorFullScreen) return;
             if(current==MonitorFullScreen && Original!=current) RestoreFullScreen(Original);
             changed=false;
+        }
+        internal void VerifyRestored()
+        {
+            if(changed) throw new InvalidOperationException("NVIDIA 缩放已被手动更改，请核对原设置后重试。");
         }
 
         // Query the complete current topology in three passes. Never pass a

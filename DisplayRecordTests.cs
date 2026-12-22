@@ -47,7 +47,7 @@ namespace LocalAceSwitch
             foreach(var change in new Action<DisplayRecord>[] {
                 r=>r.Monitor=@"ROOT\OTHER\1", r=>r.Link=Link.Replace("UID1","UID2"),
                 r=>r.Link=new string('x',129), r=>r.Scale=4,
-                r=>r.Original.Hz=1, r=>r.Target.Hz=500, r=>r.Target.X=1920,
+                r=>r.Original.Hz=1, r=>r.Target.Hz=500, r=>r.Target.X=0, r=>r.Target.Y=UInt32.MaxValue,
                 r=>r.Original.Orientation=1, r=>r.Original.Flags=2
             })
             {
@@ -60,6 +60,11 @@ namespace LocalAceSwitch
         private static void Integrity(DisplayRecord.Storage store,string folder,string root)
         {
             string path=Path.Combine(folder,DisplayRecord.FileName);
+            var custom=Sample();
+            custom.Target.X=1440;
+            store.Save(custom);
+            Require(custom.Matches(store.Read()),"custom mode restore point");
+            store.Delete(custom);
             var first=Sample();
             store.Save(first);
             byte[] original=File.ReadAllBytes(path);

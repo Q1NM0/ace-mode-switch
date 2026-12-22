@@ -197,6 +197,59 @@ namespace LocalAceSwitch
             }
             panel.ShowDialog();
         }
+        private void OfferGames(StackPanel rows,GameChoices games,Mode target)
+        {
+            if(games==null)
+            {
+                Note(rows,"未能扫描游戏，保留原有自启选择。",true);
+                return;
+            }
+            int count=0;
+            StackPanel more=null;
+            foreach(var item in games.Items.OrderByDescending(o=>o.VendorCount!=0).ThenByDescending(o=>o.ManagedOn))
+            {
+                var option=item;
+                if(target==Mode.Daily || !option.Available)
+                {
+                    if(option.VendorCount!=0) Note(rows,option.Title+" · "+(target==Mode.Daily ?
+                        "启动器仍可能随登录打开，可在「游戏自启」中核对。" : option.VendorNotice),true);
+                    continue;
+                }
+                var container=rows;
+                if(count>=3 && !option.ManagedOn && option.VendorCount==0)
+                {
+                    if(more==null)
+                    {
+                        more=new StackPanel();
+                        rows.Children.Add(new Expander { Header="更多游戏", Content=more, Foreground=Ink,
+                            Margin=new Thickness(0,6,0,0) });
+                    }
+                    container=more;
+                }
+                string caption="登录后启动"+option.Title;
+                var check=new CheckBox { Name="SwitchGame"+count++, IsChecked=option.ManagedOn,
+                    Content=Line(caption,Ink), Foreground=Ink, HorizontalContentAlignment=HorizontalAlignment.Stretch,
+                    VerticalContentAlignment=VerticalAlignment.Center, Margin=new Thickness(0,8,0,0),
+                    ToolTip="随本次切换保存，日常模式暂停。仅更改本工具的选择。" };
+                System.Windows.Automation.AutomationProperties.SetName(check,caption);
+                container.Children.Add(check);
+                TextBlock warning=null;
+                if(option.VendorCount!=0)
+                {
+                    warning=Line(option.VendorNotice,Alert);
+                    warning.Margin=new Thickness(18,1,0,0);
+                    container.Children.Add(warning);
+                }
+                RoutedEventHandler changed=delegate {
+                    bool enabled=check.IsChecked==true;
+                    games.Select(option,enabled);
+                    if(warning!=null) warning.Text=enabled || option.VendorCount>1 ? option.VendorNotice :
+                        "仅取消本工具的选择，启动器自身的自启会保留。";
+                };
+                check.Checked+=changed;
+                check.Unchecked+=changed;
+            }
+        }
         private StartupOption picked;
         private bool reloadGames;
         private string gameFolder, gameSearch = "";
@@ -298,7 +351,7 @@ namespace LocalAceSwitch
             {
                 var option = item;
                 bool needsAttention = option.Game == null || !option.Available || option.Change.Issues.Count > 0 ||
-                    option.Shared || (option.ManagedOn && option.NativeOn);
+                    option.Shared || option.VendorCount!=0;
                 pending.Add(needsAttention);
                 var panel = new StackPanel();
                 var head = new DockPanel();
@@ -327,6 +380,7 @@ namespace LocalAceSwitch
                 var titleBlock = new StackPanel();
                 titleBlock.Children.Add(Line(option.Title,Ink,true));
                 titleBlock.Children.Add(Line(option.Description,needsAttention ? Alert : option.Enabled ? Accent : Muted));
+                if(option.VendorNotice!=null) titleBlock.Children.Add(Line(option.VendorNotice,Alert));
                 head.Children.Add(titleBlock);
                 panel.Children.Add(head);
                 if (option.Game != null)
@@ -557,7 +611,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.26　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.27　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };

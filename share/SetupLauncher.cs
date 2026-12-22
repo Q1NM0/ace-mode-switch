@@ -86,6 +86,7 @@ internal static class SetupLauncher
             }
         }
         catch (InvalidDataException) { return Notice("安装包校验失败，请从更新站重新下载完整的 EXE 文件。",1620); }
+        catch (SetupPackage.StagingSpaceException) { return Notice("临时目录可用空间不足，未能解压安装包。请检查临时目录和本地用户目录的剩余空间及写入权限。",112); }
         catch (Win32Exception e) { return Notice("无法启动 Windows Installer。系统错误 " + e.NativeErrorCode + "。",e.NativeErrorCode); }
         catch (Exception) { return Notice("无法准备安装文件。请检查临时目录及当前用户本地目录的可用空间和读写权限。",1603); }
     }

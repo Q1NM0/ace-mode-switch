@@ -10,9 +10,72 @@ namespace LocalAceSwitch
     {
         internal GameInfo Game;
         internal bool Enabled, NativeOn, ManagedOn, Available, Shared;
+        internal int VendorCount;
         internal string Key, Description, Command;
         internal Plan Change;
         internal string Title { get { return Game == null ? "已移除游戏的自启项" : Game.Name; } }
+        internal string VendorNotice
+        {
+            get
+            {
+                if(VendorCount==0) return null;
+                if(Shared) return "共用启动器已设为登录时打开，日常模式也可能启动。";
+                return ManagedOn || VendorCount>1 ? "有多个启动来源，ACE 模式下可能重复打开。" :
+                    "启动器已设为登录时打开，日常模式也可能启动。";
+            }
+        }
+    }
+
+    // The confirmation sheet owns only intent. Rebuild both the catalog and the
+    // one-slot changes under the mode lock before adding them to its transaction.
+    internal sealed class GameChoices
+    {
+        internal readonly StartupOption[] Items;
+        private readonly HashSet<string> changed=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        internal GameChoices(IEnumerable<StartupOption> items)
+        {
+            Items=items.Where(o=>o.Game!=null && (o.Available || o.VendorCount!=0)).ToArray();
+        }
+        internal static GameChoices Load()
+        {
+            try { return new GameChoices(GameStartup.SwitchOptions(new SystemStore())); }
+            catch(Exception) { return null; } // An optional scan must not prevent switching.
+        }
+        internal bool Covers(Edit edit)
+        {
+            return edit.GameTransfer && Items.Any(o=>o.Available && o.Key==edit.Slot.Name);
+        }
+        internal void Select(StartupOption option,bool enabled)
+        {
+            if(!option.Available || !Items.Contains(option)) throw new InvalidOperationException("请重新核对游戏自启。");
+            if(enabled==option.ManagedOn) changed.Remove(option.Key);
+            else changed.Add(option.Key);
+        }
+        internal bool Changed { get { return changed.Count!=0; } }
+        internal void Merge(Plan plan,IEnumerable<StartupOption> fresh)
+        {
+            foreach(var choice in Items.Where(o=>changed.Contains(o.Key)))
+            {
+                var current=fresh.SingleOrDefault(o=>o.Key==choice.Key);
+                if(current==null || !current.Available || current.Shared || current.Game==null ||
+                    current.ManagedOn!=choice.ManagedOn || current.VendorCount!=choice.VendorCount ||
+                    current.Game.Name!=choice.Game.Name ||
+                    !String.Equals(current.Game.Root,choice.Game.Root,StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(current.Game.Launcher,choice.Game.Launcher,StringComparison.OrdinalIgnoreCase) ||
+                    !String.Equals(current.Game.Evidence,choice.Game.Evidence,StringComparison.OrdinalIgnoreCase) ||
+                    !current.Change.Matches(choice.Change) || current.Change.Edits.Count!=1)
+                    throw new InvalidOperationException("游戏安装或自启设置已变化，请刷新后重新选择。");
+                var edit=current.Change.Edits[0];
+                if(edit.Slot.Hive!=RegistryHive.CurrentUser || edit.Slot.Name!=choice.Key ||
+                    (edit.Slot.Path!=StartupAudit.Run && edit.Slot.Path!=GameStartup.Paused) ||
+                    plan.Edits.Any(e=>!e.GameTransfer && e.Slot.Name==choice.Key))
+                    throw new InvalidOperationException("游戏自启设置冲突，请在「游戏自启」中核对。");
+                // An opt-out replaces the paused-to-active move. Record this as
+                // a real preference change so Backup Center can also undo it.
+                plan.Edits.RemoveAll(e=>e.GameTransfer && e.Slot.Name==choice.Key);
+                plan.Edits.Add(edit);
+            }
+        }
     }
 
     internal static class GameStartup
@@ -167,24 +230,31 @@ namespace LocalAceSwitch
             plan.Check(status == 2 || status == 3 || status == 6,"Windows 启动许可状态无法识别，请先在启动应用中核对。");
             return status == 2 || status == 6;
         }
-        private static void NativeEntries(StartupOption option,Plan p, RegistryHive hive,RegistryView view)
+        private static void NativeEntries(StartupOption option,Plan p, RegistryHive hive,RegistryView view,bool switching)
         {
             var game = option.Game;
-            if (game == null || String.IsNullOrWhiteSpace(game.Launcher) || option.Shared) return;
+            if (game == null || String.IsNullOrWhiteSpace(game.Launcher)) return;
             string group = view == View ? "Run" : "Run32";
+            string tray=game.TrayLauncher;
             foreach (string name in p.Names(hive,view,Run))
             {
                 if (name.StartsWith("LocalAceSwitch.",StringComparison.OrdinalIgnoreCase) || Same(name,"ACE-Tray")) continue;
                 var command = p.Value(hive,view,Run,name) as string;
-                if (!Same(ClientInfo.CommandPath(command), game.Launcher)) continue;
-                if (Allowed(p,hive,group,name))
+                var path=ClientInfo.CommandPath(command);
+                bool primary=Same(path,game.Launcher);
+                if (!primary && (tray==null || !Same(path,tray))) continue;
+                if (!Allowed(p,hive,group,name)) continue;
+                if (hive==Machine && p.Value(User,View,Run,name)==null && !Allowed(p,User,group,name)) continue;
+                option.VendorCount++;
+                // Secondary tray entries and shared platforms are advisory only.
+                if(primary && !option.Shared)
                 {
                     option.NativeOn = true;
-                    LauncherPlan.SetApproval(p,hive,group,name,false);
+                    if(!switching) LauncherPlan.SetApproval(p,hive,group,name,false);
                 }
             }
         }
-        internal static StartupOption Read(SystemStore store, GameInfo game, string key, bool shared)
+        internal static StartupOption Read(SystemStore store, GameInfo game, string key, bool shared,bool switching=false)
         {
             var p = new Plan(store);
             var option = new StartupOption { Game = game, Key = key, Shared = shared, Change = p };
@@ -198,12 +268,19 @@ namespace LocalAceSwitch
             p.Check(ours || existing == null, "同名自启项属于其他程序，已保留。");
             option.Command = command;
             option.ManagedOn = ours && Allowed(p,User,"Run",key);
-            NativeEntries(option,p,User,View);
-            NativeEntries(option,p,Machine,View);
-            NativeEntries(option,p,Machine,RegistryView.Registry32);
+            NativeEntries(option,p,User,View,switching);
+            NativeEntries(option,p,Machine,View,switching);
+            NativeEntries(option,p,Machine,RegistryView.Registry32,switching);
             option.Enabled = option.ManagedOn || option.NativeOn;
+            // Mode changes may only edit this tool's game preference. Never
+            // re-enable a Windows opt-out or add a second startup source.
+            if(switching && (shared || game==null || !Allowed(p,User,"Run",key) ||
+                (ours && store.Read(At(parked ? Paused : Run,key)).Kind!=RegistryValueKind.String) ||
+                (!option.ManagedOn && option.VendorCount!=0))) return option;
             bool remove = option.Enabled || (game == null && ours);
-            if (remove)
+            if(!switching && !remove && option.VendorCount!=0)
+                p.Check(false,"请先在启动器中关闭它自己的自启，避免重复打开。");
+            if (remove && !switching)
             {
                 if (ours) p.Set(User,View,parked ? Paused : Run,key,null);
             }
@@ -226,7 +303,13 @@ namespace LocalAceSwitch
                 }
                 p.Check(File.Exists(LauncherPlan.LoginHelper),"未找到登录助手，请修复工具安装。");
                 p.Check(File.Exists(game.Evidence),"游戏安装记录已变化，请重新扫描。");
-                if (p.Issues.Count == 0 && target != null)
+                if(switching && p.Issues.Count==0 && target!=null)
+                {
+                    if(!ours) p.Set(User,View,Run,key,target);
+                    else if(Same(command,target)) p.Set(User,View,parked ? Paused : Run,key,null);
+                    else p.Check(false,"游戏登录启动项已有变化，请先核对。");
+                }
+                else if (p.Issues.Count == 0 && target != null)
                 {
                     bool pause=Daily(p);
                     bool move=ours && parked!=pause;
@@ -249,27 +332,36 @@ namespace LocalAceSwitch
             option.Description = option.NativeOn ? (option.ManagedOn ? "原有自启与本工具均开启" : "原有启动器 · 每次登录") :
                 option.ManagedOn ? (parked ? "已选择 · 日常模式暂停" : "已开启 · 仅 ACE 模式") :
                 game == null ? "旧记录 · 未启用" : shared ? "共享启动器" :
+                option.VendorCount!=0 ? "本工具未安排自启" :
                 !String.IsNullOrEmpty(game.SteamId) ? "已关闭 · Steam 单款游戏" : "已关闭";
             return option;
         }
 
         internal static List<StartupOption> Scan(string folder = null)
         {
+            return ScanEntries(new SystemStore(),folder,false);
+        }
+        internal static List<StartupOption> SwitchOptions(SystemStore store)
+        {
+            return ScanEntries(store,null,true);
+        }
+        private static List<StartupOption> ScanEntries(SystemStore store,string folder,bool switching)
+        {
             var games = GameCatalog.Scan(folder);
-            var store = new SystemStore();
             var results = new List<StartupOption>();
             foreach (var game in games)
             {
                 string key = game.IsValorant ? China : Prefix + GameEntry.Id(game);
                 if (results.Any(r => r.Key == key)) continue;
                 bool shared = game.Launcher != null && games.Any(x => x != game && Same(x.Launcher,game.Launcher));
-                try { results.Add(Read(store,game,key,shared)); }
+                try { results.Add(Read(store,game,key,shared,switching)); }
                 catch (Exception) {
                     var blocked = new Plan(store);
                     blocked.Check(false,"暂时无法核对该游戏的自启状态，请刷新。");
                     results.Add(new StartupOption { Game = game, Key = key, Description = "待核对", Change = blocked });
                 }
             }
+            if(switching) return results;
             foreach (var path in new[]{Run,Paused})
             foreach (var name in store.Names(User,View,path))
             {

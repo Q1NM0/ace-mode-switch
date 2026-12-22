@@ -225,17 +225,61 @@ namespace LocalAceSwitch
             try { CheckPath(Path.Combine(folder, StretchFile), false); return true; }
             catch (FileNotFoundException) { CheckPath(folder, true); return false; }
         }
+        // v1 contains just the active game/device pair. v2 stores an optional
+        // pair and up to 16 independent device/size pairs in one atomic write.
+        // No coordinates, device numbers or refresh rates survive a reconnect.
+        private static void ValidateSize(string monitor,string size)
+        {
+            ValidateStretch("switch",monitor);
+            if(size==null || !Regex.IsMatch(size,@"\A[1-9][0-9]{0,4}x[1-9][0-9]{0,4}\z",RegexOptions.CultureInvariant))
+                throw new InvalidDataException("拉伸分辨率格式异常。");
+            var parts=size.Split('x');
+            if(Int32.Parse(parts[0])>UInt16.MaxValue || Int32.Parse(parts[1])>Int32.Parse(parts[0]))
+                throw new InvalidDataException("拉伸分辨率超出范围。");
+        }
+        private static string[] ActivePair(string[] data)
+        {
+            return data.Length==0 || data[0]=="" ? new string[0] : new[]{data[0],data[1]};
+        }
+        private static string[] WithSize(string[] pair,string[] old,string monitor,string size)
+        {
+            var result=new System.Collections.Generic.List<string>(pair.Length==0 ? new[]{"",""} : pair);
+            if(size!=null)
+            {
+                ValidateSize(monitor,size);
+                if(size!="1568x1080") { result.Add(monitor); result.Add(size); }
+            }
+            for(int i=2;i<old.Length && result.Count<34;i+=2)
+                if(size==null || !String.Equals(monitor,old[i],StringComparison.OrdinalIgnoreCase))
+                { result.Add(old[i]); result.Add(old[i+1]); }
+            return result.Count==2 ? pair : result.ToArray();
+        }
         private string[] LoadStretch(string folder)
         {
             if (folder == null || !HasStretch(folder)) return new string[0];
-            using (var reader = Open(Path.Combine(folder, StretchFile), stretchPurpose, 4096))
+            using (var reader = Open(Path.Combine(folder, StretchFile), stretchPurpose, 8192))
             {
-                if (reader.ReadByte() != 1) throw new InvalidDataException("拉伸联动配置版本不受支持。");
+                int version=reader.ReadByte();
+                if (version!=1 && version!=2) throw new InvalidDataException("拉伸联动配置版本不受支持。");
                 string game = reader.ReadString(), monitor = reader.ReadString();
+                if(version==1 || game!="" || monitor!="") ValidateStretch(game,monitor);
+                int count=version==1 ? 0 : reader.ReadByte();
+                if(count>16 || (version==2 && count==0)) throw new InvalidDataException("拉伸配置数量异常。");
+                var data=new string[2+count*2];
+                data[0]=game;
+                data[1]=monitor;
+                for(int i=2;i<data.Length;i+=2)
+                {
+                    data[i]=reader.ReadString();
+                    data[i+1]=reader.ReadString();
+                    ValidateSize(data[i],data[i+1]);
+                    for(int j=2;j<i;j+=2)
+                        if(String.Equals(data[i],data[j],StringComparison.OrdinalIgnoreCase))
+                            throw new InvalidDataException("拉伸配置存在重复的监视器。");
+                }
                 if (reader.BaseStream.Position != reader.BaseStream.Length)
                     throw new InvalidDataException("拉伸联动配置格式异常。");
-                ValidateStretch(game, monitor);
-                return new[] { game, monitor };
+                return data;
             }
         }
         private void SaveStretch(string folder, string[] pair)
@@ -248,13 +292,18 @@ namespace LocalAceSwitch
                 File.Delete(Path.Combine(folder, StretchFile));
                 return;
             }
-            ValidateStretch(pair[0], pair[1]);
+            if(pair.Length==2 || pair[0]!="" || pair[1]!="") ValidateStretch(pair[0], pair[1]);
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream, Utf8))
             {
-                writer.Write((byte)1);
+                writer.Write((byte)(pair.Length==2 ? 1 : 2));
                 writer.Write(pair[0]);
                 writer.Write(pair[1]);
+                if(pair.Length>2)
+                {
+                    writer.Write((byte)((pair.Length-2)/2));
+                    for(int i=2;i<pair.Length;i++) writer.Write(pair[i]);
+                }
                 writer.Flush();
                 Publish(folder, StretchFile, ProtectedData.Protect(stream.ToArray(), stretchPurpose,
                     DataProtectionScope.CurrentUser), exists);
@@ -263,16 +312,47 @@ namespace LocalAceSwitch
         internal string[] ReadStretch()
         {
             // A helper must never re-enable an old choice from a previous path.
+            return ActivePair(ReadDisplayPreferences());
+        }
+        internal string[] ReadDisplayPreferences()
+        {
             lock (ProfileGate) return LoadStretch(FindFolder(root));
         }
-        internal void WriteStretch(string gameId, string monitorId)
+        internal string Resolution(string monitor)
+        {
+            var data=ReadDisplayPreferences();
+            for(int i=2;i<data.Length;i+=2)
+                if(String.Equals(data[i],monitor,StringComparison.OrdinalIgnoreCase)) return data[i+1];
+            return "1568x1080";
+        }
+        internal void RememberResolution(string monitor,string size)
+        {
+            lock(ProfileGate)
+            {
+                if(!mayWriteStretch()) throw new UnauthorizedAccessException("请在主程序中修改拉伸分辨率。");
+                var folder=FindFolder(root);
+                if(folder==null) throw new IOException("请先打开主程序迁移账户数据。");
+                CheckPath(Path.Combine(folder, Profile), false);
+                var old=LoadStretch(folder);
+                var next=WithSize(ActivePair(old),old,monitor,size);
+                if(!old.SequenceEqual(next)) SaveStretch(folder,next);
+            }
+        }
+        internal void WriteStretch(string gameId, string monitorId,string size=null)
         {
             lock (ProfileGate)
             {
                 var folder = FindFolder(root);
                 if (folder == null) throw new IOException("请先打开主程序迁移账户数据。");
                 CheckPath(Path.Combine(folder, Profile), false);
-                SaveStretch(folder, gameId == null && monitorId == null ? new string[0] : new[] { gameId, monitorId });
+                bool clear=gameId==null && monitorId==null;
+                var old=new string[0];
+                try { old=LoadStretch(folder); }
+                catch(CryptographicException) { if(!clear) throw; }
+                catch(InvalidDataException) { if(!clear) throw; }
+                catch(EndOfStreamException) { if(!clear) throw; }
+                if(!clear) ValidateStretch(gameId,monitorId);
+                SaveStretch(folder,WithSize(clear ? new string[0] : new[]{ gameId,monitorId },old,monitorId,size));
             }
         }
         private static string[] Filter(string[] rows)

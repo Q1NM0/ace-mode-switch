@@ -60,6 +60,7 @@ namespace LocalAceSwitch
             internal readonly Slot NativeLauncher = new Slot { Hive = User, View = Native, Path = RunKey, Name = "ACLOS" };
             internal readonly Setting OriginalLauncher, OriginalApproval, OriginalIntegrity;
             private readonly bool noClient;
+            internal bool IsolateLoginItems;
             internal int RegistrationReads { get; private set; }
 
             internal Overlay(bool noClient = false)
@@ -97,6 +98,7 @@ namespace LocalAceSwitch
             internal override string[] Names(RegistryHive hive, RegistryView view, string path)
             {
                 var source = (hive == Machine && String.Equals(path, Profiles, StringComparison.OrdinalIgnoreCase)) ||
+                    (IsolateLoginItems && String.Equals(path,RunKey,StringComparison.OrdinalIgnoreCase)) ||
                     (hive == User && path==Parked.Path)
                     ? new string[0] : base.Names(hive, view, path);
                 var names = new HashSet<string>(source, StringComparer.OrdinalIgnoreCase);
@@ -457,6 +459,49 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS baseline: {0} switch(es), exact original bytes, conflict and failure rollback", targets.Length);
         }
 
+        private static void CheckGameConfirmation()
+        {
+            // The signed launcher and installation evidence are read only. Keep
+            // all login entries, mode settings and backup writes in the overlay.
+            var store=new Overlay { IsolateLoginItems=true };
+            store.Write(new Slot { Hive=User, View=Native, Path=Approved, Name=Managed.Name },Setting.From(null));
+            Build(store,Mode.Daily).Apply(()=>CheckSettled(store,Mode.Daily));
+            Engine.ApplyReadBack(store,Engine.MinimalChanges(store,true));
+            var games=new GameChoices(GameStartup.SwitchOptions(store));
+            var option=games.Items.Single(o=>o.Key==Managed.Name);
+            Require(option.Available && !option.ManagedOn,"Clean game choice is missing");
+            games.Select(option,true);
+            var preview=Build(store,Mode.Ace);
+            bool fail=false;
+            try
+            {
+                Engine.Commit(store,Mode.Ace,preview,true,delegate {
+                    CheckManagedLauncher(store,true);
+                    Require(Baseline.Exists(store),"No mode and game backup");
+                    fail=true;
+                    throw new InvalidOperationException("simulated preference failure");
+                },games);
+            }
+            catch(InvalidOperationException) { if(!fail) throw; }
+            Require(fail && !Baseline.Exists(store) && preview.Matches(Build(store,Mode.Ace)) &&
+                store.Read(Parked).Data==null && store.Read(Managed).Data==null,"Incomplete mode and preference rollback");
+            Engine.Commit(store,Mode.Ace,preview,true,null,games);
+            CheckManagedLauncher(store,true);
+            Require(store.Read(Audit).Data==null,"Game opt-in changed minimal startup");
+            Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
+            games=new GameChoices(GameStartup.SwitchOptions(store));
+            option=games.Items.Single(o=>o.Key==Managed.Name);
+            Require(option.ManagedOn && store.Read(Managed).Data==null,"Missing paused preference");
+            games.Select(option,false);
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true,null,games);
+            CheckSettled(store,Mode.Ace);
+            Require(store.Read(Parked).Data==null && store.Read(Managed).Data==null && store.Read(Audit).Data==null,
+                "Opt-out failed on ACE resume");
+            Engine.ApplyReadBack(store,Baseline.Restore(store));
+            CheckSettled(store,Mode.Daily);
+            Console.WriteLine("PASS ACE confirmation, combined mode+game rollback, minimal startup, opt-out and original backup");
+        }
+
         private static void CheckMinimal()
         {
             var store=new Overlay(true);
@@ -679,6 +724,7 @@ namespace LocalAceSwitch
                 CheckBaseline(true);
                 if (ChinaClient != null)
                 {
+                    CheckGameConfirmation();
                     CheckOptionalLauncher();
                     CheckFreshInstall();
                 }

@@ -379,12 +379,41 @@ internal static class CheckInstalledUI
         var review = (Window)type.GetMethod("ApplyWindow",Private).Invoke(ui,new[]{Field(ui,"selected"),plan});
         PreviewWindow(review,prefix + "-daily-confirm",delegate(Window dialog)
         {
+            var reboot=FindCommand<CheckBox>(dialog,"应用成功后重启电脑");
+            Require(reboot!=null && reboot.IsChecked==false && reboot.IsVisible && reboot.IsEnabled,
+                "Restart must be an explicit choice for each switch");
+            Require(FindCommand<Button>(dialog,"确认应用")!=null && !ShowsText(dialog,"模拟组件 11"),
+                "Compact review should keep details folded and allow a plain apply");
+            reboot.IsChecked=true;
+            Pump();
+            Require(FindCommand<Button>(dialog,"确认应用并重启")!=null && ShowsText(dialog,"保存工作"),
+                "Opt-in must clearly warn and change the confirmation button");
+            reboot.IsChecked=false;
+            Require(FindCommand<Button>(dialog,"确认应用")!=null,"Cancelling restart did not restore the action");
+            var expand=FindCommand<Button>(dialog,"查看变更明细");
+            Require(expand!=null,"Missing review details");
+            expand.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Pump();
             Require(ShowsText(dialog,"无需手动退出 ACE 托盘") && ShowsText(dialog,"重启") &&
                 ShowsText(dialog,"无法确认的组件保持不变") && ShowsText(dialog,"模拟组件 11"), "Incomplete confirmation");
             var body = (ScrollViewer)((DockPanel)dialog.Content).Children[2];
-            VerifyLastRow((StackPanel)body.Content);
+            var list=(StackPanel)body.Content;
+            VerifyLastRow((StackPanel)list.Children[list.Children.Count-1]);
+            Capture(dialog,prefix+"-confirm-expanded",1);
         });
         Require(edits.Count == 12 && (bool)Field(snapshot,"LegacyDaily"), "Review changed the old plan");
+        // Simulate a restart request only with a counter. Never call the OS restart entry point.
+        var request=type.GetMethod("TrySwitchRestart",BindingFlags.NonPublic|BindingFlags.Static);
+        Require(request!=null,"Missing guarded restart after save");
+        int calls=0;
+        Action count=delegate { calls++; };
+        for(int mask=0;mask<32;mask++)
+        {
+            bool ran=(bool)request.Invoke(null,new object[]{ (mask&1)!=0,(mask&2)!=0,(mask&4)!=0,
+                (mask&8)!=0,(mask&16)!=0,count });
+            Require(ran==(mask==31) && calls==(ran?1:0),"Unsafe restart after partial or cancelled switch");
+        }
+        Console.WriteLine("PASS switch restart guarded by consent, commit, mode, display and game checks");
         Put(snapshot,"LegacyDaily",false);
         edits.Clear();
         type.GetMethod("Display",Private).Invoke(ui,new[]{snapshot});
@@ -501,9 +530,28 @@ internal static class CheckInstalledUI
             check.IsChecked=!before;
             Require((bool)Field(choice,"Changed"),"Stretch choice not linked");
             if(before) check.IsChecked=true;
-            Capture(sheet,prefix+"-switch-linked",1);
-            Require(ShowsText(sheet,"黑屏") && (Field(choice,"Description")==null || ShowsText(sheet,"1568")),
+            var sizes=(ComboBox)Field(Field(choice,"Sizes"),"Box");
+            Pump();
+            Require(ShowsText(sheet,"黑屏") && (Field(choice,"Description")==null ||
+                (sizes.IsVisible && sizes.SelectedItem!=null && sizes.Items.Count>0)),
                 "Missing launch or monitor details");
+            var reboot=FindCommand<CheckBox>(sheet,"应用成功后重启电脑");
+            Require(reboot!=null && reboot.IsChecked==false,"Restart was retained from a previous switch");
+            bool valid=(Field(choice,"Description")!=null);
+            reboot.IsChecked=true;
+            Pump();
+            var ok=FindCommand<Button>(sheet,"确认应用并重启");
+            Require(ok!=null && ok.IsEnabled==valid,"Reboot must not override the display checks");
+            Capture(sheet,prefix+"-switch-linked",1);
+            reboot.IsChecked=false;
+            var game=controls.Children.OfType<CheckBox>().FirstOrDefault(x=>x.Name.StartsWith("SwitchGame"));
+            if(game!=null)
+            {
+                bool old=game.IsChecked==true;
+                game.IsChecked=!old;
+                Require(check.IsChecked==true && reboot.IsChecked==false,"Game checkbox affected other choices");
+                game.IsChecked=old;
+            }
             check.IsChecked=before;
             Require(!(bool)Field(choice,"Changed"),"Cancelled option persisted");
         });

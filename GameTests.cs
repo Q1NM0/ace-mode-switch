@@ -174,6 +174,87 @@ namespace LocalAceSwitch
                 "Restoring a disabled choice while staying in Daily must keep it paused");
             Console.WriteLine("PASS daily choice, edit and restoration without creating Run entries");
         }
+        private static void CheckVendorNotices()
+        {
+            var store=new Overlay { MissingRegistration=true };
+            var game=new GameInfo { IsValorant=true, Launcher=@"D:\My Game\aclos-launcher.exe" };
+            store.Seed(Run,"Elsewhere",@"D:\Other\aclos-launcher.exe");
+            store.Seed(Run,"Tray","\""+game.TrayLauncher+"\" --autostart");
+            store.Seed(Run,"Primary","\""+game.Launcher+"\"",Machine,RegistryView.Registry32);
+            var duplicate=GameStartup.Read(store,game,Key,false,true);
+            Require(duplicate.VendorCount==2 && duplicate.VendorNotice.Contains("重复") && !duplicate.Available &&
+                duplicate.Change.Edits.Count==0,"Tray and standard vendor launchers not reported together");
+            store.Seed(Approval+"32","Primary",Marker(3),User);
+            var advisory=GameStartup.Read(store,game,Key,false,true);
+            Require(advisory.VendorCount==1 && !advisory.NativeOn && advisory.VendorNotice.Contains("日常") &&
+                !advisory.Available,"Disabled machine item or unrelated same-name launcher misidentified");
+            var shared=GameStartup.Read(store,game,Key,true,false);
+            Require(shared.VendorCount==1 && shared.Change.Edits.Count==0 && !shared.Available,
+                "Shared startup offered for modification");
+            store.Seed(Approval,"Tray",Marker(3));
+            Require(GameStartup.Read(store,game,Key,false,true).VendorNotice==null && store.Writes.Count==0,
+                "Disabled or unrelated launcher reported active");
+            Console.WriteLine("PASS separate tray login, machine Run32 opt-out, shared platform and unrelated names");
+        }
+
+        private static void CheckSwitchChoices(GameInfo game)
+        {
+            var store=new Overlay();
+            store.Seed(Boot,"Start",4,Machine);
+            Func<StartupOption> read=()=>GameStartup.Read(store,game,Key,false,true);
+            var off=read();
+            Require(off.Available && !off.ManagedOn && off.Change.Edits.Single().Slot.Path==Run,"Must target ACE, not current Daily");
+            var choices=new GameChoices(new[]{off});
+            choices.Select(off,true);
+            Require(store.Writes.Count==0,"Checkbox changed configuration before confirmation");
+            var first=new Plan(store);
+            choices.Merge(first,new[]{read()});
+            Engine.ApplyReadBack(store,Baseline.WithBackup(store,first));
+            Require(GameStartup.Owned(Key,store.Get(Run,Key).Data as string) && store.Get(Paused,Key).Data==null,"Switch did not enable selected game");
+            var pause=new Plan(store);
+            GameStartup.Transfer(store,pause,true);
+            Engine.ApplyReadBack(store,Baseline.WithBackup(store,pause));
+            var selected=read();
+            Require(selected.Available && selected.ManagedOn,"Paused choice not preselected");
+            var games=new GameChoices(new[]{selected});
+            games.Select(selected,false);
+            var resume=new Plan(store);
+            GameStartup.Transfer(store,resume,false);
+            Require(resume.Edits.Count==2 && resume.Edits.All(games.Covers),"Unmatched game transfer");
+            games.Merge(resume,new[]{read()});
+            Require(resume.Edits.Single().Slot.Path==Paused && !resume.Edits.Single().GameTransfer,"Opt-out failed to replace transfer");
+            bool failed=false;
+            try { Baseline.WithBackup(store,resume).Apply(delegate { throw new InvalidOperationException("simulated later failure"); }); }
+            catch(InvalidOperationException) { failed=true; }
+            Require(failed && read().ManagedOn && store.Get(Run,Key).Data==null,"Mode failure failed to roll back selection");
+            Engine.ApplyReadBack(store,Baseline.WithBackup(store,resume));
+            Require(!read().ManagedOn && store.Get(Paused,Key).Data==null && store.Get(Run,Key).Data==null,"Managed opt-out left a command");
+            Restore(store);
+            var vendor="\""+game.Launcher+"\" --start";
+            store.Seed(Run,"Vendor",vendor);
+            Require(!read().Available && read().VendorCount==1,"New duplicate offered");
+            bool stale=false;
+            try { choices.Merge(new Plan(store),new[]{read()}); }
+            catch(InvalidOperationException) { stale=true; }
+            Require(stale,"New native startup ignored after confirmation");
+            store.Seed(Paused,Key,"\""+LauncherPlan.LoginHelper+"\" china \""+game.Launcher+"\"");
+            var duplicate=read();
+            Require(duplicate.Available && duplicate.ManagedOn && duplicate.VendorCount==1,"Dual startup not reported");
+            var remove=new GameChoices(new[]{duplicate});
+            remove.Select(duplicate,false);
+            var target=new Plan(store);
+            GameStartup.Transfer(store,target,false);
+            remove.Merge(target,new[]{read()});
+            Engine.ApplyReadBack(store,Baseline.WithBackup(store,target));
+            Require(store.Get(Run,"Vendor").Same(Setting.From(vendor)) && store.Get(Approval,"Vendor").Data==null &&
+                store.Get(Paused,Key).Data==null,"Mode changed a vendor approval");
+            store.Seed(Approval,"Vendor",Marker(3));
+            Require(read().Available && read().VendorCount==0,"Disabled vendor reported active");
+            store.Seed(Approval,Key,Marker(3));
+            Require(!read().Available && read().Change.Edits.Count==0,"Windows opt-out silently reversed");
+            Console.WriteLine("PASS switch checkbox preview, stale vendor detection, atomic opt-in/out, rollback and Windows approval");
+        }
+
         private static void CheckValorant(GameInfo game)
         {
             CheckPausedChoice(game);
@@ -337,10 +418,12 @@ namespace LocalAceSwitch
             try
             {
                 CheckIdentities();
+                CheckVendorNotices();
                 CheckAudit();
                 var game = Scan();
                 if (game != null)
                 {
+                    CheckSwitchChoices(game);
                     CheckValorant(game);
                     CheckVendor(game,User,Native);
                     CheckVendor(game,Machine,RegistryView.Registry32);

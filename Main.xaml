@@ -7,6 +7,77 @@
     <SolidColorBrush x:Key="Accent" Color="#00796F"/>
     <SolidColorBrush x:Key="Muted" Color="#596D7E"/>
     <SolidColorBrush x:Key="Hairline" Color="#DCE4E9"/>
+    <Style x:Key="DisplayPicker" TargetType="ComboBox">
+      <Setter Property="Foreground" Value="#172D3C"/>
+      <Setter Property="Background" Value="#F4F7F9"/>
+      <Setter Property="BorderBrush" Value="#CBD7DF"/>
+      <Setter Property="ItemContainerStyle">
+        <Setter.Value>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="#172D3C"/>
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ComboBoxItem">
+                  <Border Name="Item" Padding="10,7" Background="Transparent">
+                    <ContentPresenter/>
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="Item" Property="Background" Value="#EAF5F2"/>
+                      <Setter Property="Foreground" Value="#006356"/>
+                    </Trigger>
+                    <Trigger Property="IsHighlighted" Value="True">
+                      <Setter TargetName="Item" Property="Background" Value="#DBEAFF"/>
+                      <Setter TargetName="Item" Property="TextElement.Foreground" Value="#172D3C"/>
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </Setter.Value>
+      </Setter>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ComboBox">
+            <Grid>
+              <Border Name="Frame" BorderThickness="1" CornerRadius="6" BorderBrush="{TemplateBinding BorderBrush}"
+                      Background="{TemplateBinding Background}" Padding="10,4">
+                <DockPanel>
+                  <Path DockPanel.Dock="Right" Stroke="{TemplateBinding Foreground}" Data="M0,0 L5,5 10,0"
+                        StrokeThickness="1.5" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                  <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                    VerticalAlignment="Center"/>
+                </DockPanel>
+              </Border>
+              <ToggleButton Focusable="False" IsTabStop="False" ClickMode="Press" Cursor="Hand"
+                            IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+                <ToggleButton.Template>
+                  <ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate>
+                </ToggleButton.Template>
+              </ToggleButton>
+              <Popup Name="PART_Popup" Placement="Bottom" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+                <Border MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                        BorderBrush="#CBD7DF" BorderThickness="1" Background="White">
+                  <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto"
+                                HorizontalScrollBarVisibility="Disabled">
+                    <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                  </ScrollViewer>
+                </Border>
+              </Popup>
+            </Grid>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#478F8B"/></Trigger>
+              <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="#2475CC"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter Property="Foreground" Value="#445E6C"/>
+                <Setter TargetName="Frame" Property="Background" Value="#E9EEF2"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style TargetType="Button">
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="MinHeight" Value="38"/>
@@ -139,7 +210,7 @@
           </Canvas>
         </Border>
         <TextBlock Text="ACE 模式切换" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Margin="10,0,0,0"/>
-        <TextBlock Text="v4.26" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
+        <TextBlock Text="v4.27" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
         <Button x:Name="More" DockPanel.Dock="Right" Style="{StaticResource Link}" AutomationProperties.Name="更多" ToolTip="4:3 拉伸、游戏自启、备份、诊断与设置">
           <StackPanel Orientation="Horizontal">
             <TextBlock Text="更多"/><Path x:Name="MoreArrow" Style="{StaticResource Icon}" Stroke="#596D7E" Width="14" Height="12" Margin="6,3,0,0" Data="M2,3 L7,8 12,3" RenderTransformOrigin="0.5,0.5"/>

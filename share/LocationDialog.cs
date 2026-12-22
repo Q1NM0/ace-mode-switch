@@ -20,6 +20,7 @@ namespace LocalAceSetup
         private readonly Dictionary<string, string> space = new Dictionary<string, string>();
         private readonly float density;
         private readonly bool compact;
+        private readonly bool upgrade;
         private readonly TextBox programBox, dataBox;
         private readonly CheckBox desktop;
         private readonly ToolTip fullPaths = new ToolTip { AutoPopDelay = 15000 };
@@ -38,6 +39,7 @@ namespace LocalAceSetup
 
         internal LocationDialog(string program, string data, bool upgrading, float scale, Size screen)
         {
+            upgrade = upgrading;
             density = Math.Max(1f, Math.Min(scale, Math.Min(screen.Width / 522f, screen.Height / 380f)));
             compact = screen.Height < U(590);
             string root = Path.GetPathRoot(Environment.SystemDirectory);
@@ -68,8 +70,8 @@ namespace LocalAceSetup
             Panel header = Area(layout, "Header", 0, 0, width, headerHeight, Color.White);
             header.Paint += PaintHeader;
             int offset = U(compact ? 9 : 0);
-            LabelAt(header, "ACE 模式切换  4.26", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
-            LabelAt(header, "浏览后请核对自动补全的路径，也可直接编辑。", U(79), U(46) - offset, width - U(92), U(24), Font, Muted);
+            LabelAt(header, "ACE 模式切换  4.27", U(78), U(11) - offset, width - U(94), U(35), heading, Ink);
+            LabelAt(header, "开始前预检空间、权限、临时目录和旧版安装。", U(79), U(46) - offset, width - U(92), U(24), Font, Muted).Name = "Preflight";
             if (width >= U(530))
             {
                 Panel tag = Area(header, "Edition", width - U(110), U(27) - offset, U(86), U(30), Color.White);
@@ -98,7 +100,7 @@ namespace LocalAceSetup
                 Checked = true, Enabled = false, TabStop = false, UseVisualStyleBackColor = true };
             menu.SetBounds(U(192), shortcuts, U(222), U(26));
             main.Controls.Add(menu);
-            LabelAt(main, "可选原目录、空目录或新目录。两个目录不能相同或互相包含。",
+            LabelAt(main, "可选原目录、空目录或新目录。请核对自动补全的路径。",
                 U(24), U(compact ? 260 : 311), contentWidth - U(48), U(24), caption, Muted);
             LabelAt(main, upgrading
                 ? "升级保留设置。Windows 可能请求授权，完成后可选择打开软件。"
@@ -140,10 +142,16 @@ namespace LocalAceSetup
         {
             string program = programBox.Text.Trim();
             string data = dataBox.Text.Trim();
-            try { LocationRules.Check(program, data); }
+            try
+            {
+                string notes = InstallPreflight.Check(program,data,upgrade);
+                if (!String.IsNullOrEmpty(notes) && MessageBox.Show(this,notes + "\r\n\r\n仍要继续吗？",
+                    "安装预检 · 请核对",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "请检查所选位置", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, ex.Message, "安装预检 · 请检查", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             ProgramPath = program;

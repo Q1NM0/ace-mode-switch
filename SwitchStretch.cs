@@ -7,12 +7,72 @@ namespace LocalAceSwitch
 {
     internal sealed partial class ModeWindow
     {
+        private void StyleDisplayPickers(params ComboBox[] boxes)
+        {
+            if(SystemParameters.HighContrast) return;
+            foreach(var box in boxes) box.Style=(Style)Window.FindResource("DisplayPicker");
+        }
+        // The picker stores dimensions only. Re-evaluate rates against this
+        // monitor's current capabilities every time a plan is built.
+        private sealed class ResolutionPicker
+        {
+            internal readonly ComboBox Box=new ComboBox { Name="StretchResolution",
+                MinHeight=32,Margin=new Thickness(0,5,0,6),MaxDropDownHeight=260,
+                Visibility=Visibility.Collapsed,VerticalContentAlignment=VerticalAlignment.Center };
+            private bool updating;
+            private string screen;
+            internal string Previous;
+            internal Action Changed;
+            internal ResolutionPicker()
+            {
+                System.Windows.Automation.AutomationProperties.SetName(Box,"拉伸分辨率");
+                Box.ToolTip="按监视器记住分辨率。刷新率自动匹配，不高于当前设置。";
+                Box.SelectionChanged+=delegate { if(!updating && Changed!=null) Changed(); };
+            }
+            internal void Reset() { screen=null; Box.Visibility=Visibility.Collapsed; }
+            private void Add(string size,string label,string selected)
+            {
+                var item=new ComboBoxItem { Tag=size,Content=label };
+                Box.Items.Add(item);
+                if(size==selected) Box.SelectedItem=item;
+            }
+            internal ScreenMode Resolve(string id,bool visible)
+            {
+                if(screen!=id)
+                {
+                    Reset();
+                    updating=true;
+                    try
+                    {
+                        Box.Items.Clear();
+                        Previous=InstallLocation.IsInstalled ? UserData.Current.Resolution(id) : ScreenMode.DefaultSize;
+                        var modes=ScreenMode.Choices(id);
+                        var standard=modes.FirstOrDefault(m=>m.Resolution==ScreenMode.DefaultSize);
+                        Add(ScreenMode.DefaultSize,(standard.Hz==0?"1568 × 1080":standard.ToString())+"  ·  默认",Previous);
+                        foreach(var m in modes.Where(x=>x.Resolution!=ScreenMode.DefaultSize))
+                            Add(m.Resolution,m.ToString(),Previous);
+                        if(Box.SelectedItem==null)
+                            Add(Previous,Previous.Replace("x"," × ")+"  ·  暂不可用",Previous);
+                        screen=id;
+                    }
+                    finally { updating=false; }
+                }
+                Box.Visibility=visible ? Visibility.Visible : Visibility.Collapsed;
+                var selected=Box.SelectedItem as ComboBoxItem;
+                if(selected==null) throw new InvalidOperationException("请选择分辨率。");
+                var plan=ScreenMode.Probe(id,(string)selected.Tag);
+                selected.Content=plan.Description+(plan.IsTrial ? "  ·  临时试用" :
+                    plan.TargetMode.Resolution==ScreenMode.DefaultSize ? "  ·  默认":"");
+                return plan;
+            }
+        }
         // A shortcut to the existing, per-account login preference. Never
         // register a game, substitute a missing monitor or start a process here.
         private sealed class SwitchStretch
         {
             internal ScreenMode Display;
             private DisplayRecord recovery;
+            internal DisplayRecord ExpectedRecord { get { return recovery; } }
             private DisplayLaunch session;
             internal MonitorItem Monitor;
             internal MonitorItem[] Screens;
@@ -20,10 +80,12 @@ namespace LocalAceSwitch
             internal Action Render;
             internal string[] Previous;
             internal string Description;
+            internal ResolutionPicker Sizes;
             internal bool Selected;
             private bool initial;
             internal bool Changed { get { return Selected!=initial || (Selected && (Monitor==null ||
-                !String.Equals(Previous[1],Monitor.Id,StringComparison.OrdinalIgnoreCase))); } }
+                !String.Equals(Previous[1],Monitor.Id,StringComparison.OrdinalIgnoreCase) ||
+                (Display!=null && Sizes.Previous!=Display.TargetMode.Resolution))); } }
             internal void Bind(Button confirm) { Confirm=confirm; Render(); }
 
             internal static SwitchStretch Load()
@@ -50,6 +112,7 @@ namespace LocalAceSwitch
             {
                 if(!Selected || Monitor==null || Display==null || Display.IsTrial ||
                     !MonitorDevice.List().Any(x=>x.Id==Monitor.Id && x.Problem==0) ||
+                    UserData.Current.Resolution(Monitor.Id)!=Sizes.Previous ||
                     !UserData.Current.ReadStretch().SequenceEqual(Previous))
                     throw new InvalidOperationException("监视器或拉伸选择已变化，请重新确认。");
                 var scale=NvidiaScale.ForDisplay(Display.DeviceName);
@@ -67,18 +130,24 @@ namespace LocalAceSwitch
                     Display.VerifyApplied();
                 },delegate {
                     Display.Restore();
-                    if(scale.NeedsRestore) { Display.VerifyTarget(); scale.Restore(); }
+                    if(scale.NeedsRestore) { Display.VerifyTarget(); scale.Restore(); scale.VerifyRestored(); }
                 });
             }
 
             internal void Rollback()
             {
                 if(recovery==null) return;
-                if(session!=null) session.Restore();
-                if(!MonitorDevice.List().Any(x=>x.Id==recovery.Monitor && x.Problem==0))
-                    throw new InvalidOperationException("未确认原监视器已启用，已保留恢复记录。");
-                recovery.Delete();
-                recovery=null;
+                try
+                {
+                    if(session!=null) session.Restore();
+                    MonitorDevice.VerifyEnabled(recovery.Monitor);
+                    recovery.Delete();
+                    recovery=null;
+                }
+                catch(Exception error)
+                {
+                    throw new InvalidOperationException(DisplayChecks(recovery)+"\n\n"+error.Message,error);
+                }
             }
 
             internal void Save()
@@ -87,22 +156,26 @@ namespace LocalAceSwitch
                 if(!data.ReadStretch().SequenceEqual(Previous))
                     throw new InvalidOperationException("拉伸选择已变化，请重试。");
                 if(Selected && (recovery==null || !recovery.Matches(DisplayRecord.Read()) ||
+                    data.Resolution(Monitor.Id)!=Sizes.Previous ||
                     !MonitorDevice.List().Any(x=>x.Id==Monitor.Id && x.Problem==22)))
                     throw new InvalidOperationException("无法确认目标监视器的状态，已取消切换。");
-                if(Changed) data.WriteStretch(Selected?"switch":null,Selected?Monitor.Id:null);
+                if(Changed) data.WriteStretch(Selected?"switch":null,Selected?Monitor.Id:null,
+                    Selected?Display.TargetMode.Resolution:null);
             }
         }
 
         private void OfferStretch(StackPanel rows,SwitchStretch choice)
         {
             if(choice==null) return;
+            choice.Sizes=new ResolutionPicker();
             var toggle=new CheckBox {
                 Name="LinkStretch", IsChecked=choice.Selected, Margin=new Thickness(0,0,0,4), Foreground=Ink,
-                Content=Line("应用 ACE 模式时开启 4:3 拉伸",Ink,true)
+                Content=Line("切换时开启 4:3 拉伸",Ink,true)
             };
             var box=new StackPanel();
             box.Children.Add(toggle);
             var picker=new ComboBox { MinHeight=32,Margin=new Thickness(0,5,0,5) };
+            StyleDisplayPickers(picker,choice.Sizes.Box);
             System.Windows.Automation.AutomationProperties.SetName(picker,"目标监视器");
             foreach(var m in choice.Screens)
             {
@@ -111,9 +184,11 @@ namespace LocalAceSwitch
                 if(m==choice.Monitor) picker.SelectedItem=entry;
             }
             var screen=Line("",Muted);
-            var note=Line("现在禁用所选监视器，重启后仍保持禁用，可能黑屏。15 秒内未确认将回滚。"+
-                (choice.Previous.Length==2 && choice.Previous[0]!="switch"?"将替代游戏自启拉伸，保留游戏自启。":"记住选择，登录后不再重复拉伸。"),Alert);
+            bool linked=choice.Previous.Length==2 && choice.Previous[0]!="switch";
+            var note=Line("将禁用所选监视器，重启后可能黑屏。15 秒内未确认画面将回滚。"+
+                (linked?"将替代游戏自启拉伸，保留游戏自启。":""),Alert);
             box.Children.Add(picker);
+            box.Children.Add(choice.Sizes.Box);
             box.Children.Add(screen);
             box.Children.Add(note);
             choice.Render=delegate {
@@ -121,7 +196,14 @@ namespace LocalAceSwitch
                 var m=choice.Monitor;
                 picker.Visibility=choice.Selected && (choice.Screens.Length>1 || m==null && choice.Screens.Length>0)
                     ? Visibility.Visible:Visibility.Collapsed;
-                screen.Visibility=note.Visibility=choice.Selected?Visibility.Visible:Visibility.Collapsed;
+                note.Visibility=choice.Selected?Visibility.Visible:Visibility.Collapsed;
+                screen.Visibility=choice.Selected || linked?Visibility.Visible:Visibility.Collapsed;
+                if(!choice.Selected && linked)
+                {
+                    screen.Foreground=Muted;
+                    screen.Text="已设置游戏自启拉伸，仍在对应游戏随登录启动时生效。";
+                }
+                if(!choice.Selected || m==null) choice.Sizes.Box.Visibility=Visibility.Collapsed;
                 choice.Description=null;
                 choice.Display=null;
                 if(choice.Selected)
@@ -130,16 +212,17 @@ namespace LocalAceSwitch
                     if(m==null) screen.Text="请选择已连接的监视器，或取消拉伸。";
                     else try
                     {
-                        var display=ScreenMode.Probe(m.Id);
-                        if(display.IsTrial) throw new InvalidOperationException("请先在显卡设置中添加 1568 × 1080。临时试用无法跨重启保留。");
+                        var display=choice.Sizes.Resolve(m.Id,true);
+                        if(display.IsTrial) throw new InvalidOperationException("临时试用无法跨重启保留。请选择其他分辨率或先在显卡设置中添加 1568 × 1080。");
                         choice.Display=display;
                         choice.Description=display.Description;
-                        screen.Text=(choice.Screens.Length==1 ? m.Name+"  ·  ":"")+display.Description;
+                        screen.Text=(choice.Screens.Length==1 ? m.Name+"  ·  ":"")+"按监视器记住分辨率";
                     }
                     catch(Exception e) { screen.Foreground=Alert; screen.Text=e.Message; }
                 }
                 if(choice.Confirm!=null) choice.Confirm.IsEnabled=!choice.Selected || choice.Description!=null;
             };
+            choice.Sizes.Changed=choice.Render;
             toggle.Checked+=delegate { choice.Render(); };
             toggle.Unchecked+=delegate { choice.Render(); };
             picker.SelectionChanged+=delegate {

@@ -15,7 +15,7 @@ namespace LocalAceSetup
         internal static string FailureReport(int code,string log)
         {
             string input=code==0 || (code==1603 && !String.IsNullOrEmpty(log)) ? log : "Error "+code;
-            return "ACE 模式切换 4.26　安装诊断"+(code==0 ? "" : "　返回代码 "+code)+"\r\n"+Explain(input);
+            return "ACE 模式切换 4.27　安装诊断"+(code==0 ? "" : "　返回代码 "+code)+"\r\n"+Explain(input);
         }
 
         internal static void ShowFailure(string localMessage,string report)
@@ -131,6 +131,10 @@ namespace LocalAceSetup
             if (log.Contains("需要 Microsoft .NET Framework 4.8")) return "需要 Microsoft .NET Framework 4.8 或更高版本，请先检查 Windows 更新。";
             if (log.Contains("请在 64 位 Windows 10 或 Windows 11 上安装")) return "此安装包适用于 64 位 Windows 10 或 11。";
             if (log.Contains("电脑上已安装相同或更高版本")) return "已安装相同或更高版本。请在开始菜单搜索「ACE 模式切换」。";
+            if (log.Contains("ACE_LOCATION_FAILED SPACE ")) return "安装预检发现没有可用空间。请检查系统盘、临时目录和所选磁盘，释放空间后重试。";
+            if (log.Contains("ACE_LOCATION_FAILED TEMP ")) return "临时目录不可用。请检查 TEMP 和 TMP 位置与写入权限，或运行完整 EXE 使用备用目录。";
+            if (log.Contains("ACE_LOCATION_FAILED OLD ")) return "旧版程序文件和安装登记不匹配。请核对 Windows 已安装的应用，或选择空的程序目录并保留原数据。";
+            if (log.Contains("ACE_LOCATION_FAILED ACCESS ")) return "安装目录或登记的访问权限不足。请核对 Windows 授权，或尝试其他空目录。";
             if (log.Contains("ACE_LOCATION_FAILED"))
                 return "无法使用所选目录。请确认两个位置分开、磁盘可用且目录可写。也可以选择两个新的空目录。";
             if (log.Contains("ACE_PICKER_FAILED"))

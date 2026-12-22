@@ -10,16 +10,19 @@ using System.Windows.Forms;
 
 namespace LocalAceSetup
 {
-    internal static class LocationRules
+    internal static class InstallPreflight
     {
         internal static int Calls;
         internal static string Program, Data;
+        internal static bool Upgrading;
 
-        internal static void Check(string program, string data)
+        internal static string Check(string program, string data, bool upgrading)
         {
             ++Calls;
             Program = program;
             Data = data;
+            Upgrading = upgrading;
+            return "";
         }
     }
 
@@ -141,6 +144,7 @@ namespace LocalAceSetup
                 Require(desktop.Checked == !upgrade && desktop.Enabled && !form.DesktopShortcut, "Default desktop shortcut on fresh install only");
                 Require(menu.Checked && !menu.Enabled, "Menu shortcut required");
                 string tip = Get<Label>(form, "NextSteps").Text;
+                Require(Get<Label>(form, "Preflight").Text.Contains("预检"), "Missing preflight explanation");
                 Require(tip.Contains("Windows") && tip.Contains("可选择打开"), "Missing installer and launch information");
                 string initialProgram = program.Text, initialData = data.Text;
                 string root = Path.GetPathRoot(Environment.SystemDirectory);
@@ -176,7 +180,7 @@ namespace LocalAceSetup
                 Require(data.Text == alternate + oldData.Substring(2), "Restore default suffix");
                 Get<Button>(form, "Reset").PerformClick();
                 Require(program.Text == initialProgram && data.Text == initialData, "Reset");
-                int before = LocationRules.Calls;
+                int before = InstallPreflight.Calls;
                 if (upgrade) desktop.Checked = suffix != "large";
                 if (upgrade || suffix == "install" || suffix == "opt-out")
                 {
@@ -187,15 +191,16 @@ namespace LocalAceSetup
                     }
                     else if (suffix == "opt-out") desktop.Checked = false;
                     Get<Button>(form, "Confirm").PerformClick();
-                    Require(form.DialogResult == DialogResult.OK && LocationRules.Calls == before + 1, "Check before accepting");
-                    Require(LocationRules.Program == program.Text && LocationRules.Data == data.Text, "Check arguments");
+                    Require(form.DialogResult == DialogResult.OK && InstallPreflight.Calls == before + 1, "Check before accepting");
+                    Require(InstallPreflight.Program == program.Text && InstallPreflight.Data == data.Text &&
+                        InstallPreflight.Upgrading == upgrade, "Check arguments");
                     Require(form.ProgramPath == program.Text && form.DataPath == data.Text, "Return selected folders");
                     Require(form.DesktopShortcut == desktop.Checked, "Return desktop shortcut choice");
                 }
                 else
                 {
                     Get<Button>(form, "Cancel").PerformClick();
-                    Require(form.DialogResult == DialogResult.Cancel && LocationRules.Calls == before && !form.DesktopShortcut, "Cancel");
+                    Require(form.DialogResult == DialogResult.Cancel && InstallPreflight.Calls == before && !form.DesktopShortcut, "Cancel");
                 }
             }
             Console.WriteLine("PASS " + suffix);

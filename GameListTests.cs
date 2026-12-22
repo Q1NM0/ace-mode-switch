@@ -106,6 +106,34 @@ internal static class GameListTests
         Layout(panel);
         return panel;
     }
+    private static void CheckChoices(object ui,IList items)
+    {
+        Set(items[0],"Key","First");
+        Set(items[1],"Key","Second");
+        Set(items[0],"VendorCount",1);
+        var choices=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
+        var offer=Model("ModeWindow").GetMethod("OfferGames",Members);
+        var body=new StackPanel();
+        offer.Invoke(ui,new object[]{body,choices,Enum.Parse(Model("Mode"),"Daily")});
+        Check(!body.Children.OfType<CheckBox>().Any() && body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("Blue Moon")),
+            "Daily should only show the native launcher notice");
+        body.Children.Clear();
+        offer.Invoke(ui,new object[]{body,choices,Enum.Parse(Model("Mode"),"Ace")});
+        var boxes=body.Children.OfType<CheckBox>().ToArray();
+        Check(boxes.Length==2 && boxes[0].IsChecked==true && boxes[1].IsChecked==false,
+            "ACE choice count or initial state did not reflect the managed preferences");
+        Check(body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("重复")),"Missing duplicate warning");
+        boxes[0].IsChecked=false;
+        Check(!body.Children.OfType<TextBlock>().Any(t=>t.Text.Contains("重复")),"Stale duplicate warning after opt-out");
+        boxes[1].IsChecked=true;
+        Check((bool)Model("StartupOption").GetField("ManagedOn",Members).GetValue(items[0]) &&
+            !(bool)Model("StartupOption").GetField("ManagedOn",Members).GetValue(items[1]),"Preview mutated settings");
+        var panel=Open(ui,items);
+        try { Totals(panel,4,1,3); }
+        finally { panel.Close(); }
+        Set(items[0],"VendorCount",0);
+        Console.WriteLine("PASS ACE checkboxes, daily vendor notice, live duplicate warning and unchanged preferences");
+    }
     private static void Test(object ui,IList items)
     {
         var panel = Open(ui,items);
@@ -176,6 +204,7 @@ internal static class GameListTests
                 items.Add(Entry("星河",@"D:\Games\中文目录",false,false));
                 items.Add(Entry("异常示例",@"D:\Other",false,true));
                 items.Add(Entry(null,null,false,false));
+                CheckChoices(ui,items);
                 Test(ui,items);
                 Console.WriteLine("PASS game filters, sign-in stretch entry, counts, no matches, reset, refresh, dark and narrow views");
             }

@@ -66,6 +66,12 @@ internal static class SetupResultTests
         Need(report.Contains("1603") && report.Contains("临时目录") && report.Contains("5") &&
              !report.Contains("Secret") && !report.Contains("sample.log"),"Only structured install diagnostics can be copied");
         Need(SetupResult.FailureReport(1618,"Secret").Contains("另一项安装"),"Installer code fallback");
+        foreach (string pair in new [] { "SPACE 空间", "TEMP 临时目录", "ACCESS 权限", "OLD 旧版" })
+        {
+            string[] parts = pair.Split(' ');
+            string preflight = SetupResult.FailureReport(1603,@"ACE_LOCATION_FAILED " + parts[0] + @" D:\Private\Name" + failed);
+            Need(preflight.Contains(parts[1]) && !preflight.Contains("Private"),"Redacted preflight " + parts[0]);
+        }
         string tempFailure = SetupResult.Explain(@"SFXCA: Failed to create temporary directory. Error code 5. C:\Users\SecretUser\Temp\MSIF12.tmp" + failed);
         Need(tempFailure.Contains("临时目录") && tempFailure.Contains("5") && tempFailure.Contains("权限"),"SFXCA error 5 before 1603");
         Need(!tempFailure.Contains("SecretUser") && !tempFailure.Contains("MSIF12"),"temporary path privacy");
