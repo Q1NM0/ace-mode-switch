@@ -247,7 +247,7 @@ namespace LocalAceSwitch
         {
             bool open=!ToolsOpen;
             Get<Border>("ToolRow").Visibility=open ? Visibility.Visible : Visibility.Collapsed;
-            Get<System.Windows.Shapes.Path>("MoreArrow").RenderTransform=new RotateTransform(open ? 180 : 0);
+            Get<System.Windows.Shapes.Path>("MoreGear").Stroke=open ? Accent : Muted;
             if(open) Get<ScrollViewer>("BodyScroll").ScrollToTop();
             SizeHome();
         }
@@ -278,16 +278,22 @@ namespace LocalAceSwitch
             time.Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
             if(state!=null)
             {
-                saved.Text = state.SavedName + (state.Waiting ? "已保存 · 待重启" :
+                var minimal=Get<TextBlock>("HomeMinimal");
+                minimal.Text=state.MinimalStartup ? "已开启" : "未开启";
+                minimal.Foreground=state.MinimalStartup ? Accent : Muted;
+                saved.Text = (state.LegacyDaily && diagnostic.Differences.Length>0 ? "按需启动配置" : state.SavedName) +
+                    (state.Waiting ? "已保存 · 待重启" :
                     diagnostic.Warning ? " · 需核对" : state.Audit != null ? " · 待登录核对" :
                     !quiet && state.Saved.HasValue ? "已生效" : "");
-                Get<TextBlock>("RunSummary").Text=quiet ? "运行正常" :
-                    "预启动驱动"+state.Driver+"　·　ACE 托盘"+state.Tray;
+                var status=Get<TextBlock>("RunSummary");
+                status.Text=quiet ? "运行正常" : diagnostic.DifferenceSummary ??
+                    ("预启动驱动"+state.Driver+"　·　ACE 托盘"+state.Tray);
+                status.Foreground=diagnostic.Differences.Length>0 ? Alert : Muted;
             }
             Get<FrameworkElement>("Modes").Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
             bool pending=Current!=null && (Current.Issues.Count!=0 || Current.Edits.Count!=0 || state.Waiting);
             Get<FrameworkElement>("PlanLine").Visibility=pending ? Visibility.Visible : Visibility.Collapsed;
-            Get<FrameworkElement>("Hero").Margin=quiet ? new Thickness(0,32,0,12) : new Thickness(0,19,0,0);
+            Get<FrameworkElement>("Hero").Margin=quiet ? new Thickness(0,23,0,12) : new Thickness(0,19,0,0);
             var button=Get<Button>("QuickSwitch");
             button.Visibility=quiet ? Visibility.Visible : Visibility.Collapsed;
             button.Content=ace ? "切换到日常模式" : "切换到 ACE 模式";
@@ -439,7 +445,11 @@ namespace LocalAceSwitch
             if (!selected.HasValue) selected = fresh.LegacyDaily ? Mode.Daily : fresh.Saved;
             daily.IsChecked = selected == Mode.Daily;
             china.IsChecked = selected == Mode.Ace;
-            Get<Border>("LegacyNote").Visibility = state.LegacyDaily ? Visibility.Visible : Visibility.Collapsed;
+            var legacy=Get<Border>("LegacyNote");
+            legacy.Visibility = state.LegacyDaily ? Visibility.Visible : Visibility.Collapsed;
+            ((TextBlock)legacy.Child).Text=diagnostic.Differences.Length>0 ?
+                "预启动驱动当前为按需启动。请核对差异后再选择模式。" :
+                "仍在使用旧版日常配置。可预览并重新应用日常模式。";
             Get<Border>("DailyBadge").Visibility = !state.LegacyDaily && state.Saved == Mode.Daily ? Visibility.Visible : Visibility.Collapsed;
             Get<Border>("ChinaBadge").Visibility = state.Saved == Mode.Ace ? Visibility.Visible : Visibility.Collapsed;
             bool occupied = Diagnostics.OnlyOccupied(state.Daily);
@@ -514,7 +524,8 @@ namespace LocalAceSwitch
                 else
                 {
                     Detail("选择上方的模式，查看需要调整的启动项。首次应用时会自动备份。", Muted);
-                    SetMessage(state.Hint ?? "请选择要使用的模式。", true);
+                    SetMessage(diagnostic.Differences.Length>0 ? "请在「故障诊断」中核对差异，或选择模式预览变更。" :
+                        state.Hint ?? "请选择要使用的模式。", true);
                 }
             }
             else if (CanAssist)
@@ -550,7 +561,8 @@ namespace LocalAceSwitch
                 Row(preview, "内存完整性", "保留系统设置", Ink);
                 apply.Content = "已应用";
                 if (state.Waiting) hint.Text = state.Audit==null ? "重启后打开工具核对" : "重启后核对";
-                SetMessage(diagnostic.Problems.Count != 0 ? diagnostic.Problems[0] + "。请打开「故障诊断」查看建议。" :
+                SetMessage(diagnostic.Problems.Count != 0 ?
+                    (diagnostic.Problems[0]==diagnostic.DifferenceSummary ? "" : diagnostic.Problems[0]+"。")+"请打开「故障诊断」查看建议。" :
                     state.Hint ?? "选择另一种模式可预览变更。", diagnostic.Warning);
             }
             else
@@ -847,6 +859,22 @@ namespace LocalAceSwitch
             bool unreadable = state.UnreadableFiles.Contains(file);
             Row(list,name,found ? "已找到" : unreadable ? "无法读取" : "未找到",found ? Accent : Alert,null,true);
         }
+        private void DifferenceRow(StackPanel list,string name,string current,string expected,bool header)
+        {
+            var row=new Grid { Margin=new Thickness(0,5,0,5) };
+            var cells=new[]{name,current,expected};
+            for(int index=0;index<cells.Length;index++)
+            {
+                row.ColumnDefinitions.Add(new ColumnDefinition {
+                    Width=new GridLength(index==0 ? 46 : 27, GridUnitType.Star) });
+                var cell=Line(cells[index],header ? Muted : index==1 ? Alert : Ink);
+                if(index>0) cell.TextAlignment=TextAlignment.Right;
+                cell.VerticalAlignment=VerticalAlignment.Center;
+                Grid.SetColumn(cell,index);
+                row.Children.Add(cell);
+            }
+            list.Children.Add(new Border { Child=row, BorderBrush=Divider, BorderThickness=new Thickness(0,0,0,1) });
+        }
         private Window ChecksWindow()
         {
             var list = new StackPanel();
@@ -872,6 +900,14 @@ namespace LocalAceSwitch
             list.Children.Add(new Border { Child = summaryBox, Padding = new Thickness(14,10,14,12),
                 CornerRadius = new CornerRadius(9), Margin = new Thickness(0,0,0,14),
                 Background = ColorOf(diagnostic.Warning ? "#FEEDD6" : "#ECF9F6") });
+            if(diagnostic.Differences.Length>0)
+            {
+                list.Children.Add(Line("启动设置差异",Ink,true));
+                DifferenceRow(list,"启动项","当前设置",Engine.Name(state.LastApplied.Value),true);
+                foreach(var edit in diagnostic.Differences)
+                    DifferenceRow(list,edit.Slot.Label,edit.ValueLabel(edit.Before),edit.ValueLabel(edit.After),false);
+                list.Children.Add(new Border { Height=14 });
+            }
             if (state.Components != null && !String.IsNullOrEmpty(state.Components.Discovery))
             {
                 list.Children.Add(Line("疑似新组件 · 仅供核对",ColorOf("#2475CC"),true));
@@ -914,7 +950,8 @@ namespace LocalAceSwitch
             if (state.Components != null && !String.IsNullOrWhiteSpace(state.Components.Detail))
                 Note(list,state.Components.Detail,false);
             Note(list,"已保存的模式决定后续启动，当前状态以本次检查为准。不同版本的组件可能不同，无法核实的组件保持原样。",false);
-            if (state.LegacyDaily) Note(list,"当前仍沿用旧版日常配置。可在主窗口重新应用日常模式。",true);
+            if (state.LegacyDaily && diagnostic.Differences.Length==0)
+                Note(list,"当前仍沿用旧版日常配置。可在主窗口重新应用日常模式。",true);
             Row(list,"ACE 重复安装检查", state.Duplicates.Summary, state.Duplicates.Warning ? Alert : Accent);
             Note(list,state.Duplicates.Detail,state.Duplicates.Warning);
             foreach (var evidence in state.Duplicates.Evidence) Note(list,evidence,false);
@@ -982,6 +1019,7 @@ namespace LocalAceSwitch
         private string Report()
         {
             string info = state.ReportWithStatus(TrayStatus);
+            if(diagnostic.DifferenceSummary!=null) info+="\r\n"+diagnostic.DifferenceSummary;
             if (!selected.HasValue) return info;
             info += "\r\n所选模式　" + Engine.Name(selected.Value);
             if (Current.Issues.Count > 0) return info + "\r\n检查未通过，共 " + Current.Issues.Count + " 项。";

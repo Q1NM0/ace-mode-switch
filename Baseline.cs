@@ -22,6 +22,8 @@ namespace LocalAceSwitch
         private const RegistryHive User = RegistryHive.CurrentUser;
         private const RegistryView Native = RegistryView.Registry64;
         private static readonly Slot Record = GetSlot();
+        internal static readonly Slot LastSwitch = new Slot { Hive=Machine, View=Native,
+            Path=UserData.SwitchPath, Name=Record.Name };
         private static Slot GetSlot()
         {
             using (var identity = WindowsIdentity.GetCurrent())
@@ -391,6 +393,187 @@ namespace LocalAceSwitch
             if (plan.Issues.Count == 0)
                 plan.Edits.Add(new Edit { Slot = Record, Before = record, After = Setting.From(null) });
             else plan.Check(false, ResolveConflict);
+            return plan;
+        }
+
+        // One switch only, independent of the original backup. Never use stored
+        // bytes to authorize a service identity. Regenerate component edits from
+        // the current, verified installation and compare the exact inverse.
+        private sealed class Point
+        {
+            internal DateTime Created;
+            internal Mode Applied;
+            internal bool KnownOrigin;
+            internal byte[] Profile, Components;
+            internal readonly List<Edit> Reverse=new List<Edit>();
+        }
+        private static readonly byte[] SwitchPurpose=Encoding.UTF8.GetBytes("LocalAceSwitch.LastSwitch.v1|"+Record.Name);
+        private static byte[] Digest(byte[] bytes)
+        {
+            using(var hash=SHA256.Create()) return hash.ComputeHash(bytes ?? new byte[0]);
+        }
+        private static byte[] Components(Plan plan,bool inverse)
+        {
+            using(var bytes=new MemoryStream())
+            using(var w=new BinaryWriter(bytes,Encoding.UTF8))
+            {
+                foreach(var e in plan.Edits.Where(x=>x.Slot.MachinePause).OrderBy(x=>x.Slot.Id,StringComparer.Ordinal))
+                {
+                    w.Write(e.Slot.Id);
+                    WriteSetting(w,inverse ? e.After : e.Before);
+                    WriteSetting(w,inverse ? e.Before : e.After);
+                }
+                w.Flush();
+                return Digest(bytes.ToArray());
+            }
+        }
+        internal static void SaveSwitch(SystemStore store,Mode target,Plan pending,Plan transaction,bool knownOrigin)
+        {
+            var profile=transaction.Edits.SingleOrDefault(IsRecord);
+            var latest=profile==null ? store.Read(Record) : profile.After;
+            var changes=pending.Edits.Where(e=>!e.Slot.MachinePause).Reverse().ToArray();
+            using(var bytes=new MemoryStream())
+            using(var w=new BinaryWriter(bytes,Encoding.UTF8))
+            {
+                w.Write(1);
+                w.Write(DateTime.UtcNow.Ticks);
+                w.Write(target==Mode.Ace);
+                w.Write(knownOrigin);
+                w.Write(Digest((byte[])latest.Data));
+                w.Write(Components(pending,true));
+                w.Write(changes.Length);
+                foreach(var edit in changes)
+                {
+                    Slot s=edit.Slot;
+                    CheckSlot(Logical(s));
+                    w.Write(s.Hive==Machine);
+                    w.Write(s.Path);
+                    w.Write(s.Name);
+                    w.Write(s.Service!=null);
+                    w.Write(edit.GameTransfer);
+                    WriteSetting(w,edit.After);
+                    WriteSetting(w,edit.Before);
+                }
+                w.Flush();
+                Ensure(changes.Length<=512 && bytes.Length<500000);
+                var local=ProtectedData.Protect(bytes.ToArray(),SwitchPurpose,DataProtectionScope.LocalMachine);
+                var user=ProtectedData.Protect(local,SwitchPurpose,DataProtectionScope.CurrentUser);
+                transaction.Edits.Add(new Edit { Slot=LastSwitch,Before=store.Read(LastSwitch),After=Setting.From(user) });
+            }
+        }
+        private static Point ReadSwitch(Setting value)
+        {
+            if(value.Data==null) return null;
+            try
+            {
+                byte[] payload=value.Data as byte[];
+                Ensure(payload!=null && payload.Length>0 && payload.Length<=524288);
+                var local=ProtectedData.Unprotect(payload,SwitchPurpose,DataProtectionScope.CurrentUser);
+                var plain=ProtectedData.Unprotect(local,SwitchPurpose,DataProtectionScope.LocalMachine);
+                using(var bytes=new MemoryStream(plain))
+                using(var r=new BinaryReader(bytes,new UTF8Encoding(false,true)))
+                {
+                    Ensure(r.ReadInt32()==1);
+                    var p=new Point { Created=new DateTime(r.ReadInt64(),DateTimeKind.Utc),
+                        Applied=r.ReadBoolean()?Mode.Ace:Mode.Daily,KnownOrigin=r.ReadBoolean(),
+                        Profile=r.ReadBytes(32), Components=r.ReadBytes(32) };
+                    int n=r.ReadInt32();
+                    Ensure(n>=0 && n<=512);
+                    for(int i=0;i<n;i++)
+                    {
+                        var slot=new Slot { Hive=r.ReadBoolean()?Machine:User,View=Native,Path=r.ReadString(),
+                            Name=r.ReadString(),Service=r.ReadBoolean()?"ACE-BOOT":null };
+                        Ensure(slot.Name.IndexOf('\0')<0 && (slot.Service==null || slot.Path==Ace));
+                        CheckSlot(Logical(slot));
+                        Ensure(!p.Reverse.Any(x=>Equal(x.Slot.Id,slot.Id)));
+                        var edit=new Edit { Slot=slot, GameTransfer=r.ReadBoolean(),
+                            Before=ReadSetting(r),After=ReadSetting(r) };
+                        Ensure(!edit.GameTransfer || (slot.Hive==User && Equal(Logical(slot).Path,Run)));
+                        if(slot.Path.StartsWith(Approval,StringComparison.OrdinalIgnoreCase) && edit.After.Data!=null)
+                        {
+                            var marker=edit.After.Data as byte[];
+                            Ensure(marker!=null && marker.Length==12);
+                            int state=BitConverter.ToInt32(marker,0);
+                            Ensure(state==2 || state==3 || state==6);
+                        }
+                        p.Reverse.Add(edit);
+                    }
+                    Ensure(bytes.Position==bytes.Length);
+                    return p;
+                }
+            }
+            catch(Exception e)
+            {
+                throw new InvalidOperationException("上次切换记录无法通过本机账户校验，未更改设置。",e);
+            }
+        }
+        internal static Mode? LastApplied(SystemStore store)
+        {
+            var p=ReadSwitch(store.Read(LastSwitch));
+            return p==null ? (Mode?)null : p.Applied;
+        }
+        internal static DateTime? SwitchTime(SystemStore store)
+        {
+            var p=ReadSwitch(store.Read(LastSwitch));
+            return p==null ? (DateTime?)null : p.Created.ToLocalTime();
+        }
+        internal static Plan SwitchPreview(SystemStore store)
+        {
+            var token=store.Read(LastSwitch);
+            var p=ReadSwitch(token);
+            var empty=new Plan(store);
+            if(p==null || !p.KnownOrigin)
+            {
+                empty.Check(false,p==null ? "暂无可撤销的切换。" : "切换前的模式未能确认，无法安全撤销。");
+                return empty;
+            }
+            var profile=store.Read(Record);
+            var current=Engine.Build(store,p.Applied);
+            if(!Digest((byte[])profile.Data).SequenceEqual(p.Profile) || current.Issues.Count!=0 || current.Edits.Count!=0)
+            {
+                empty.Check(false,"当前启动设置或原备份已变化。为保留新设置，未执行撤销。");
+                return empty;
+            }
+            Mode target=p.Applied==Mode.Ace ? Mode.Daily : Mode.Ace;
+            var authority=Engine.Build(store,target);
+            if(authority.Issues.Count>0) return authority;
+            var plan=new Plan(store) { UndoMode=target,UndoToken=token,BackupTime=p.Created.ToLocalTime(),
+                MissingFiles=authority.MissingFiles,Unverified=authority.Unverified };
+            if(!Components(authority,false).SequenceEqual(p.Components))
+            {
+                plan.Check(false,"组件启动记录与上次切换不一致，未覆盖现有配置。");
+                return plan;
+            }
+            plan.Edits.AddRange(authority.Edits.Where(e=>e.Slot.MachinePause));
+            foreach(var edit in p.Reverse)
+            {
+                var slot=Logical(edit.Slot);
+                if(slot.Service!=null)
+                    plan.Check(authority.Edits.Any(x=>x.Slot.Service==slot.Service &&
+                        x.Before.Same(edit.Before) && x.After.Same(edit.After)),"预启动驱动的配置与切换前不一致。");
+                if(!store.Read(edit.Slot).Same(edit.Before))
+                {
+                    plan.Check(false,slot.Label+" 已变化，请重新核对。");
+                    continue;
+                }
+                if(edit.GameTransfer)
+                {
+                    plan.Check(authority.Edits.Any(x=>x.GameTransfer && Equal(x.Slot.Id,edit.Slot.Id) &&
+                        x.Before.Same(edit.Before) && x.After.Same(edit.After)),"游戏自启登记或登录许可有变，已保留当前选择。");
+                }
+                else if(slot.Hive==User && Equal(slot.Path,Run))
+                {
+                    var other=GameStartup.At(Equal(edit.Slot.Path,Run)?GameStartup.Paused:Run,slot.Name);
+                    plan.Check(store.Read(other).Data==null,"同一游戏已有新的自启设置。");
+                }
+                if(edit.After.Data!=null && slot.Hive==User && Equal(slot.Path,Run))
+                    plan.Check(GameStartup.Owned(slot.Name,edit.After.Data as string),"无法核对游戏自启入口。");
+                CheckRestoreTarget(store,plan,new Item { Slot=slot, Original=edit.After, Latest=edit.Before,
+                    Context=Context(store,slot) });
+                plan.Edits.Add(edit);
+            }
+            plan.Check(plan.Edits.Count>0,"没有需要撤销的变更。");
+            CheckConflicts(store,plan);
             return plan;
         }
     }

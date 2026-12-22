@@ -54,6 +54,14 @@ namespace LocalAceSwitch
         // including the trailing LF of line six, before trusting any field.
         internal static ReleaseInfo Verify(byte[] manifest, string publicKeyXml)
         {
+            return VerifyManifest(manifest,publicKeyXml,false);
+        }
+        internal static ReleaseInfo VerifySetup(byte[] manifest,string publicKeyXml)
+        {
+            return VerifyManifest(manifest,publicKeyXml,true);
+        }
+        private static ReleaseInfo VerifyManifest(byte[] manifest,string publicKeyXml,bool setup)
+        {
             Require(manifest != null && manifest.Length > 0 && manifest.Length <= ManifestLimit);
             string[] fields = Utf8.GetString(manifest).Split('\n');
             Require(fields.Length == 8 && fields[7] == "" && !fields.Any(s => s.Contains('\r')));
@@ -69,11 +77,11 @@ namespace LocalAceSwitch
             }
 
             Version version;
-            if (fields[0] != "ACE-MODE-X64-V1" || !Version.TryParse(fields[1],out version) ||
+            if (fields[0] != (setup ? "ACE-MODE-SHARE-X64-V1" : "ACE-MODE-X64-V1") || !Version.TryParse(fields[1],out version) ||
                 version.Build < 0 || version.Revision != -1 || version.ToString(3) != fields[1] ||
                 version.Major > 255 || version.Minor > 255 || version.Build > 65535)
                 throw new InvalidDataException("更新版本或平台不匹配。");
-            Require(fields[2] == "ACE-Mode-Switch-" + fields[1] + "-x64.msi");
+            Require(fields[2] == "ACE-Mode-Switch-" + fields[1] + (setup ? "-x64.exe" : "-x64.msi"));
             long size;
             Require(long.TryParse(fields[3],NumberStyles.None,CultureInfo.InvariantCulture,out size) &&
                 size >= 1 && size <= 32*1024*1024 && fields[3] == size.ToString(CultureInfo.InvariantCulture));

@@ -94,8 +94,10 @@ namespace LocalAceSwitch
             rows.Children.Add(sizes.Box);
             ScreenMode mode=null;
             NvidiaScale scale=null;
+            string preflight=null;
             var summary=Line("",Accent,true);
             var scaling=Line("",Ink);
+            scaling.Name="StretchPreflight";
             var approval=new CheckBox { Content="已手动设置全屏缩放",Foreground=Ink,Margin=new Thickness(0,7,0,0) };
             var details=new StackPanel { Margin=new Thickness(12,8,12,9) };
             details.Children.Add(summary);
@@ -119,6 +121,7 @@ namespace LocalAceSwitch
             rows.Children.Add(buttons);
             NameScope.SetNameScope(dialog,new NameScope());
             dialog.RegisterName("StretchResolution",sizes.Box);
+            dialog.RegisterName("StretchPreflight",scaling);
             dialog.RegisterName("StretchStart",launch);
             dialog.RegisterName("StretchManual",manual);
             dialog.RegisterName("StretchClose",exit);
@@ -150,8 +153,8 @@ namespace LocalAceSwitch
                 {
                     summary.Visibility=login || mode.IsTrial || disabled ? Visibility.Visible : Visibility.Collapsed;
                     summary.Text=mode.Description+(mode.IsTrial ? "  ·  临时新增" : "");
-                    scaling.Text=automatic ? "全屏幕  ·  显示器缩放"+(scale.Original==1?"  ·  已匹配":"  ·  自动切换") :
-                        "无法自动核对缩放，请先在显卡设置中选择全屏幕和显示器缩放。";
+                    scaling.Text=preflight+(automatic?"":"\n请先在显卡设置中选择全屏幕和显示器缩放。");
+                    scaling.Foreground=automatic ? Ink : Alert;
                 }
                 refreshList.IsEnabled=!finished && !active && !working;
                 picker.IsEnabled=!login && refreshList.IsEnabled;
@@ -216,9 +219,10 @@ namespace LocalAceSwitch
                     {
                         mode=sizes.Resolve(d.Id,!login);
                         scale=NvidiaScale.ForDisplay(mode.DeviceName);
+                        preflight=mode.Preflight(false,scale);
                         report("",false);
                     }
-                    catch(Exception e) { mode=null; report(e.Message,true); }
+                    catch(Exception e) { mode=null; scale=null; report(e.Message,true); }
                 }
                 else sizes.Reset();
                 if(d!=null && d.Problem!=0) report(d.Problem==22 ? "监视器已禁用" :
@@ -279,21 +283,26 @@ namespace LocalAceSwitch
                         throw new InvalidOperationException("请核对分辨率及缩放设置。");
                     if(InstallLocation.IsInstalled && UserData.Current.Resolution(device.Id)!=sizes.Previous)
                         throw new InvalidOperationException("拉伸分辨率选择已变化，请刷新后重试。");
+                    bool manualScale=approval.IsChecked==true;
                     report("正在应用 "+display.Description+"…",false);
-                    await Task.Run(()=>session.Begin(device.Id,delegate {
-                        display.Apply();
-                        display.VerifyApplied();
-                        scalingPlan.Apply();
-                        display.VerifyApplied();
-                    },delegate {
-                        display.Restore();
-                        if(scalingPlan.NeedsRestore)
-                        {
-                            display.VerifyTarget();
-                            scalingPlan.Restore();
-                            scalingPlan.VerifyRestored();
-                        }
-                    }));
+                    await Task.Run(delegate {
+                        display.Preflight(false,scalingPlan);
+                        scalingPlan.VerifyBeforeApply(manualScale);
+                        session.Begin(device.Id,delegate {
+                            display.Apply();
+                            display.VerifyApplied();
+                            scalingPlan.Apply();
+                            display.VerifyApplied();
+                        },delegate {
+                            display.Restore();
+                            if(scalingPlan.NeedsRestore)
+                            {
+                                display.VerifyTarget();
+                                scalingPlan.Restore();
+                                scalingPlan.VerifyRestored();
+                            }
+                        });
+                    });
                     bool keep=KeepDisplay(dialog,display.Description,display.IsTrial,game);
                     Action open=game ? new Action(()=>DesktopGame.Open(path)) : null;
                     if(login && game && keep) report("请在 60 秒内完成游戏启动器授权。超时将尝试恢复画面，启动器仍可能打开。",false);

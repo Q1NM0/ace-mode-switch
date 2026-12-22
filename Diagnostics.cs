@@ -14,6 +14,24 @@ namespace LocalAceSwitch
         internal readonly List<string> Problems = new List<string>();
         internal readonly List<string> Advice = new List<string>();
         internal bool PermissionIssue;
+        internal Edit[] Differences = new Edit[0];
+        internal string DifferenceSummary;
+        // Compare verified settings with the last successful mode. A transfer
+        // between Run and PausedGames, and a backup write, are derived changes.
+        // Never infer the previous mode from the selected radio button, a log
+        // message, a service's running state or an unverified registration.
+        private static Edit[] CompareLastMode(Snapshot s)
+        {
+            if(!s.LastApplied.HasValue) return new Edit[0];
+            var plan=s.For(s.LastApplied.Value);
+            if(plan.Issues.Any(x=>x.Contains("权限不足"))) return new Edit[0];
+            return plan.Edits.Where(e=>!e.GameTransfer && e.Slot!=null &&
+                (e.Slot.Service!=null || e.Slot.Name=="ACE-Tray")).ToArray();
+        }
+        private static string Summary(Snapshot s,int count)
+        {
+            return "与上次选择的"+Engine.Name(s.LastApplied.Value)+"相比，"+count+" 项启动设置不一致";
+        }
         // Build from a small set of facts. The ordinary report, raw errors and
         // duplicate evidence can contain paths, account names or local commands.
         internal static string SupportReport(Snapshot s,bool retained,bool recordError)
@@ -25,6 +43,8 @@ namespace LocalAceSwitch
             {
                 lines.Add("配置　"+(s.Saved==Mode.Daily ? "日常模式" : s.Saved==Mode.Ace ? "ACE 模式" : "未匹配预设")+
                     (s.Waiting ? "，待重启" : ""));
+                var differences=CompareLastMode(s);
+                if(differences.Length>0) lines.Add(Summary(s,differences.Length));
                 lines.Add("预启动驱动　"+(!s.DriverFile ? "文件缺失或不可读" :
                     s.Driver=="运行中" || s.Driver=="已停止" ? s.Driver : "状态未知"));
                 lines.Add("ACE 托盘　"+(!s.TrayFile ? "文件缺失或不可读" :
@@ -110,7 +130,13 @@ namespace LocalAceSwitch
             if (state.Components == null || state.Components.Unknown)
                 d.Add("部分组件状态未知",state.Components != null && state.Components.ServiceAccessDenied ?
                     Engine.DeniedStatus : "请查看组件明细并刷新。状态未知不代表游戏正在运行。");
-            if (state.LegacyDaily)
+            d.Differences=CompareLastMode(state);
+            if(d.Differences.Length>0)
+            {
+                d.DifferenceSummary=Summary(state,d.Differences.Length);
+                d.Add(d.DifferenceSummary,"请核对下方差异。若需恢复上次模式，请在首页选择该模式，预览后再确认。");
+            }
+            else if (state.LegacyDaily)
                 d.Add("仍在使用旧版日常配置",state.Hint);
             else if (!state.Saved.HasValue && issues.Count == 0)
                 d.Add("启动配置与两种预设都不一致","选择模式查看变更预览。若使用了自定义配置，可以保留现状。");

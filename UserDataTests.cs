@@ -89,6 +89,11 @@ namespace LocalAceSwitch
             byte[] profile = File.ReadAllBytes(Path.Combine(folder, "profile.bin"));
             byte[] recent = File.ReadAllBytes(Path.Combine(folder, "recent.bin"));
             Check(data.ReadStretch().Length == 0 && !File.Exists(path), "Old profile should default to off");
+            Check(data.ReadSwitch()==null,"Fresh installation should have no undo point");
+            Denied(()=>helper.WriteSwitch(original));
+            data.WriteSwitch(original);
+            Blocked(()=>data.WriteSwitch(new byte[524289]),"Oversized undo record");
+            Check(data.ReadSwitch().SequenceEqual(original),"Failed edit damaged the undo point");
             Denied(() => helper.WriteStretch(Game, Screen));
             Denied(() => helper.WriteStretch("switch", Screen));
             data.WriteStretch("switch", Screen);
@@ -157,6 +162,10 @@ namespace LocalAceSwitch
             Check(copy.ReadStretch().Length==0,"Enabled auto-start from stale location before migration");
             copy.Migrate();
             Check(copy.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Location migration dropped preference");
+            Check(copy.ReadSwitch().SequenceEqual(original),"Location migration dropped the undo point");
+            Denied(()=>helper.WriteSwitch(null));
+            copy.WriteSwitch(null);
+            Check(copy.ReadSwitch()==null && data.ReadSwitch().SequenceEqual(original),"Undo removal affected another path");
             Check(copy.Resolution(Screen)=="1024x768" && copy.Resolution(alternate)=="1280x960",
                 "Location migration dropped display resolution");
             copy.WriteStretch(null,null);
@@ -169,6 +178,7 @@ namespace LocalAceSwitch
             returned.Migrate();
             Check(returned.ReadStretch().Length==0 && returned.ReadBackup().SequenceEqual(original),
                 "Reused location resurrected a cleared target");
+            Check(returned.ReadSwitch()==null,"Returning to the previous folder revived a consumed undo");
             Console.WriteLine("Stretch preference validation, helper restrictions, corruption, isolation and relocation passed.");
         }
         private static void CheckFeedbackRights(AccountData data, string folder, string sid)

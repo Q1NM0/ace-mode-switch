@@ -71,6 +71,8 @@ namespace LocalAceSwitch
         private sealed class SwitchStretch
         {
             internal ScreenMode Display;
+            internal NvidiaScale Scale;
+            internal bool ManualApproved;
             private DisplayRecord recovery;
             internal DisplayRecord ExpectedRecord { get { return recovery; } }
             private DisplayLaunch session;
@@ -95,8 +97,9 @@ namespace LocalAceSwitch
                 {
                     if(DisplayRecord.Read()!=null) return null;
                     var previous=UserData.Current.ReadStretch();
-                    var available=MonitorDevice.List().Where(x=>x.Problem==0).ToArray();
-                    if(available.Length==0 && previous.Length==0) return null;
+                    var present=MonitorDevice.List();
+                    if(present.Length==0 && previous.Length==0) return null;
+                    var available=present.Where(x=>x.Problem==0).ToArray();
                     var monitor=previous.Length==2 ?
                         available.SingleOrDefault(x=>String.Equals(x.Id,previous[1],StringComparison.OrdinalIgnoreCase)) :
                         available.Length==1 ? available[0] : null;
@@ -110,12 +113,14 @@ namespace LocalAceSwitch
 
             internal void Begin()
             {
-                if(!Selected || Monitor==null || Display==null || Display.IsTrial ||
-                    !MonitorDevice.List().Any(x=>x.Id==Monitor.Id && x.Problem==0) ||
+                if(!Selected || Monitor==null || Display==null || Display.IsTrial || Scale==null ||
+                    !String.Equals(Monitor.Id,Display.MonitorId,StringComparison.OrdinalIgnoreCase) ||
                     UserData.Current.Resolution(Monitor.Id)!=Sizes.Previous ||
                     !UserData.Current.ReadStretch().SequenceEqual(Previous))
                     throw new InvalidOperationException("监视器或拉伸选择已变化，请重新确认。");
-                var scale=NvidiaScale.ForDisplay(Display.DeviceName);
+                var scale=Scale;
+                Display.Preflight(true,scale);
+                scale.VerifyBeforeApply(ManualApproved);
                 var record=new DisplayRecord {Monitor=Display.MonitorId,Link=Display.Link,Original=Display.OriginalMode,
                     Target=Display.TargetMode,Scale=scale.Supported && scale.Original!=1 ? scale.Original:0,
                     Enable=true,Persistent=true};
@@ -184,15 +189,33 @@ namespace LocalAceSwitch
                 if(m==choice.Monitor) picker.SelectedItem=entry;
             }
             var screen=Line("",Muted);
+            var status=Line("",Ink);
+            status.Name="SwitchPreflight";
+            var manual=new CheckBox { Name="SwitchScaleApproval",Content="已手动设置全屏缩放",Foreground=Ink,
+                Visibility=Visibility.Collapsed, Margin=new Thickness(0,5,0,5) };
             bool linked=choice.Previous.Length==2 && choice.Previous[0]!="switch";
             var note=Line("将禁用所选监视器，重启后可能黑屏。15 秒内未确认画面将回滚。"+
                 (linked?"将替代游戏自启拉伸，保留游戏自启。":""),Alert);
             box.Children.Add(picker);
             box.Children.Add(choice.Sizes.Box);
             box.Children.Add(screen);
+            box.Children.Add(status);
+            box.Children.Add(manual);
             box.Children.Add(note);
+            Action validate=delegate {
+                choice.ManualApproved=manual.IsChecked==true && manual.Visibility==Visibility.Visible;
+                bool ready=choice.Display!=null && choice.Scale!=null && (choice.Scale.Supported || choice.ManualApproved);
+                choice.Description=ready ? choice.Display.Description : null;
+                if(choice.Confirm!=null) choice.Confirm.IsEnabled=!choice.Selected || ready;
+            };
+            manual.Checked+=delegate { validate(); };
+            manual.Unchecked+=delegate { validate(); };
             choice.Render=delegate {
                 choice.Selected=toggle.IsChecked==true;
+                choice.Display=null;
+                choice.Scale=null;
+                manual.IsChecked=false;
+                manual.Visibility=status.Visibility=Visibility.Collapsed;
                 var m=choice.Monitor;
                 picker.Visibility=choice.Selected && (choice.Screens.Length>1 || m==null && choice.Screens.Length>0)
                     ? Visibility.Visible:Visibility.Collapsed;
@@ -204,23 +227,31 @@ namespace LocalAceSwitch
                     screen.Text="已设置游戏自启拉伸，仍在对应游戏随登录启动时生效。";
                 }
                 if(!choice.Selected || m==null) choice.Sizes.Box.Visibility=Visibility.Collapsed;
-                choice.Description=null;
-                choice.Display=null;
                 if(choice.Selected)
                 {
                     screen.Foreground=Muted;
-                    if(m==null) screen.Text="请选择已连接的监视器，或取消拉伸。";
+                    if(m==null) screen.Text=choice.Screens.Length==0 ?
+                        "没有已启用的监视器，请先恢复设备或取消拉伸。" : "请选择已连接的监视器，或取消拉伸。";
                     else try
                     {
                         var display=choice.Sizes.Resolve(m.Id,true);
-                        if(display.IsTrial) throw new InvalidOperationException("临时试用无法跨重启保留。请选择其他分辨率或先在显卡设置中添加 1568 × 1080。");
+                        var scale=NvidiaScale.ForDisplay(display.DeviceName);
+                        status.Text=display.Preflight(true,scale);
+                        status.Foreground=scale.Supported?Ink:Alert;
+                        status.Visibility=Visibility.Visible;
                         choice.Display=display;
-                        choice.Description=display.Description;
-                        screen.Text=(choice.Screens.Length==1 ? m.Name+"  ·  ":"")+"按监视器记住分辨率";
+                        choice.Scale=scale;
+                        if(!scale.Supported)
+                        {
+                            status.Text+="\n请先在显卡设置中选择全屏幕和显示器缩放。";
+                            manual.Visibility=Visibility.Visible;
+                        }
+                        screen.Text=(choice.Screens.Length==1 ? m.Name : "按监视器记住分辨率")+
+                            (scale.Supported ? " · 请手动核对 NVIDIA 缩放覆盖选项" : "");
                     }
                     catch(Exception e) { screen.Foreground=Alert; screen.Text=e.Message; }
                 }
-                if(choice.Confirm!=null) choice.Confirm.IsEnabled=!choice.Selected || choice.Description!=null;
+                validate();
             };
             choice.Sizes.Changed=choice.Render;
             toggle.Checked+=delegate { choice.Render(); };

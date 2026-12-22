@@ -13,6 +13,7 @@ namespace LocalAceSwitch
     internal static class UserData
     {
         internal const string ProfilePath = @"SOFTWARE\LocalAceSwitch\Profiles";
+        internal const string SwitchPath = @"SOFTWARE\LocalAceSwitch\LastSwitch";
         internal static string Sid
         {
             get { using (var account = WindowsIdentity.GetCurrent()) return account.User.Value; }
@@ -88,6 +89,7 @@ namespace LocalAceSwitch
         private static readonly byte[] BackupPurpose = Encoding.ASCII.GetBytes("LocalAceSwitch.Profile.v1");
         private const string Profile = "profile.bin", Recent = "recent.bin";
         internal const string StretchFile = "stretch.bin";
+        internal const string SwitchFile = "last-switch.bin";
         private readonly string root, previous, sid;
         private readonly Func<Record> legacy;
         private readonly Func<bool> mayWriteStretch;
@@ -150,6 +152,47 @@ namespace LocalAceSwitch
                     BitConverter.ToInt32(plain, 12) > 0 && BitConverter.ToInt32(plain, 12) <= 128) return;
             }
             throw new InvalidDataException("配置备份校验失败，已停止写入。");
+        }
+        // Opaque, machine- and account-protected bytes. The switch engine alone
+        // interprets them. Moving data never imports or executes a setting.
+        private static byte[] LoadSwitch(string folder)
+        {
+            if(folder==null) return null;
+            string path=Path.Combine(folder,SwitchFile);
+            try { CheckPath(path,false); }
+            catch(FileNotFoundException) { CheckPath(folder,true); return null; }
+            using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete))
+            using(var reader=new BinaryReader(file))
+            {
+                if(file.Length<=0 || file.Length>524288) throw new InvalidDataException("上次切换记录大小异常。");
+                var bytes=reader.ReadBytes((int)file.Length);
+                if(bytes.Length!=file.Length) throw new IOException("上次切换记录读取不完整。");
+                return bytes;
+            }
+        }
+        private static void SaveSwitch(string folder,byte[] bytes)
+        {
+            bool exists=LoadSwitch(folder)!=null;
+            if(bytes==null)
+            {
+                if(exists) File.Delete(Path.Combine(folder,SwitchFile));
+                return;
+            }
+            if(bytes.Length==0 || bytes.Length>524288) throw new InvalidDataException("上次切换记录大小异常。");
+            Publish(folder,SwitchFile,bytes,exists);
+        }
+        internal byte[] ReadSwitch()
+        {
+            lock(ProfileGate) return LoadSwitch(FindFolder(root) ?? PreviousFolder);
+        }
+        internal void WriteSwitch(byte[] bytes)
+        {
+            if(!mayWriteStretch()) throw new UnauthorizedAccessException("请从主程序管理上次切换记录。");
+            lock(ProfileGate)
+            {
+                Writable();
+                SaveSwitch(Folder,bytes);
+            }
         }
         private static BinaryReader Open(string path, byte[] purpose, int limit)
         {
@@ -431,6 +474,7 @@ namespace LocalAceSwitch
                 {
                     current = ReadPrevious(old);
                     SaveStretch(existing, LoadStretch(old));
+                    SaveSwitch(existing, LoadSwitch(old));
                     SaveRecent(existing, current.Recent, false);
                 }
                 current.Source = previous;
@@ -442,6 +486,7 @@ namespace LocalAceSwitch
             string prior = PreviousFolder;
             var initial = Source(prior);
             var stretch = LoadStretch(prior);
+            var undo = LoadSwitch(prior);
             initial.Source = previous;
             string stage = Path.Combine(root, "." + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
@@ -450,9 +495,11 @@ namespace LocalAceSwitch
                 Save(stage, initial, false);
                 SaveRecent(stage, initial.Recent, true);
                 SaveStretch(stage, stretch);
+                SaveSwitch(stage,undo);
                 var saved = Load(stage);
                 if (saved.OnLaunch != initial.OnLaunch ||
                     !LoadStretch(stage).SequenceEqual(stretch) ||
+                    !(LoadSwitch(stage) ?? new byte[0]).SequenceEqual(undo ?? new byte[0]) ||
                     !(saved.Backup ?? new byte[0]).SequenceEqual(initial.Backup ?? new byte[0]) ||
                     !LoadRecent(stage).SequenceEqual(Filter(initial.Recent)))
                     throw new IOException("新账户数据校验失败。");
@@ -463,6 +510,7 @@ namespace LocalAceSwitch
                 File.Delete(Path.Combine(stage, Profile));
                 File.Delete(Path.Combine(stage, Recent));
                 File.Delete(Path.Combine(stage, StretchFile));
+                File.Delete(Path.Combine(stage, SwitchFile));
                 Directory.Delete(stage);
                 throw;
             }

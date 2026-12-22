@@ -154,11 +154,23 @@ namespace LocalAceSwitch
                 Foreground = Ink, Margin = new Thickness(0,18,0,0), VerticalContentAlignment = VerticalAlignment.Center };
             content.Children.Add(options);
             Note(content,"下次打开时生效。通过签名校验的规则会自动启用，安装新版软件仍需确认。不会上传本机配置或游戏清单。",false);
-            var source = Line("更新站　" + UpdateClient.Address.Host,Muted);
+            var source = Line("更新站连接中断时自动尝试 GitHub，支持断点续传。",Muted);
             source.Margin = new Thickness(0,10,0,0);
             content.Children.Add(source);
             var panel = Sheet("检查更新","当前版本　v" + UpdateClient.Current.ToString(3) + "　·　Windows x64",content,null);
             AddRulePanel(panel,content);
+            var export=Command("导出分享包",delegate {});
+            export.Name="ExportShare";
+            export.ToolTip="下载最新版 EXE、三份规则和安装说明，不含本机配置。";
+            export.Margin=new Thickness(8,0,0,0);
+            DockPanel.SetDock(export,Dock.Right);
+            checkRow.Children.Insert(0,export);
+            checkRow.LastChildFill=true;
+            checkedAt.TextWrapping=TextWrapping.Wrap;
+            var exportInfo=Line("",Muted);
+            exportInfo.Visibility=Visibility.Collapsed;
+            exportInfo.Margin=new Thickness(0,5,0,0);
+            content.Children.Insert(4,exportInfo);
             var buttons = (StackPanel)((DockPanel)panel.Content).Children[1];
             var share = Command("复制下载页",delegate {},false);
             share.ToolTip = "复制固定网址，方便发给朋友";
@@ -210,6 +222,56 @@ namespace LocalAceSwitch
                 recheck.Visibility = release == null ? Visibility.Collapsed : Visibility.Visible;
             };
             if (available != null) display(available);
+            export.Click+=async delegate
+            {
+                if(running || done || closed || busy || applying) return;
+                var picker=new SaveFileDialog { Filter="离线分享包 (*.zip)|*.zip",DefaultExt=".zip",
+                    FileName="ACE-Mode-Switch-Setup.zip", Title="保存最新版分享包",AddExtension=true,
+                    OverwritePrompt=false, CheckPathExists=true };
+                if(picker.ShowDialog(panel)!=true || done || closed) return;
+                string path=picker.FileName;
+                exportInfo.Visibility=Visibility.Visible;
+                if(File.Exists(path))
+                {
+                    exportInfo.Text="已有同名文件，请选择其他文件名。";
+                    exportInfo.Foreground=Alert;
+                    return;
+                }
+                running=true;
+                action.IsEnabled=recheck.IsEnabled=export.IsEnabled=false;
+                close.Content="取消";
+                exportInfo.Foreground=Muted;
+                exportInfo.Text="正在下载并核对最新版安装包及三份规则…";
+                var token=stop.Token;
+                try
+                {
+                    await Task.Run(delegate {
+                        var bytes=SharePackage.Download(token,null,RuleClient.Current);
+                        SharePackage.Save(path,bytes,token);
+                    });
+                    if(done || closed) return;
+                    exportInfo.Foreground=Accent;
+                    exportInfo.Text="已导出 "+Path.GetFileName(path)+"，可直接发给朋友。";
+                }
+                catch(Exception error)
+                {
+                    if(done || closed) return;
+                    exportInfo.Foreground=Alert;
+                    exportInfo.Text="未导出。"+(error is UnauthorizedAccessException ||
+                        error is IOException && !(error is InvalidDataException) && !(error is System.Net.WebException)
+                        ? "请检查保存位置和可用空间，换一个文件名重试。" : FailureText(error));
+                }
+                finally
+                {
+                    running=false;
+                    if(done) stop.Dispose();
+                    else
+                    {
+                        action.IsEnabled=recheck.IsEnabled=export.IsEnabled=true;
+                        close.Content="关闭";
+                    }
+                }
+            };
             recheck.Click += delegate
             {
                 if (running || done || closed || busy || applying) return;
@@ -223,6 +285,7 @@ namespace LocalAceSwitch
             {
                 if (running || done || closed || busy || applying) return;
                 running = true;
+                export.IsEnabled=false;
                 action.IsEnabled = false;
                 recheck.IsEnabled = false;
                 close.Content = "取消";
@@ -235,7 +298,7 @@ namespace LocalAceSwitch
                     if (done || closed || !running || verified != null) return;
                     bar.Value = 0;
                     status.Text = (release == null ? "正在重新检查" : "正在重新下载 v" + release.Version) +
-                        "　·　自动重试 " + number + "/" + UpdateClient.RetryLimit + "…";
+                        (number==1 ? "　·　尝试 GitHub 备用下载…" : "　·　返回更新站重试…");
                 });
                 try
                 {
@@ -305,6 +368,7 @@ namespace LocalAceSwitch
                         close.Content = "关闭";
                         bar.Visibility = Visibility.Collapsed;
                         action.IsEnabled = true;
+                        export.IsEnabled = true;
                         recheck.IsEnabled = true;
                     }
                 }

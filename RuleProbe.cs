@@ -12,6 +12,63 @@ namespace LocalAceSwitch
             try
             {
                 if (args.Length != 2) throw new ArgumentException("Expected an operation and a file.");
+                if(args[0]=="--verify-share" || args[0]=="--mirror-share" || args[0]=="--online-share")
+                {
+                    string root=Path.GetFullPath(args[1]);
+                    bool mirror=args[0]=="--mirror-share";
+                    bool offline=args[0]=="--verify-share";
+                    var token=CancellationToken.None;
+                    var bundle=offline ? SharePackage.Build(key=>File.ReadAllBytes(Path.Combine(root,key)),
+                        info=>File.ReadAllBytes(Path.Combine(root,info.FileName)),null,token) :
+                        SharePackage.Download(token,null,null,mirror);
+                    if(mirror)
+                    {
+                        var info=UpdateFeed.Verify(UpdateClient.ReadDocument("latest.txt",4096,token,null,true),FeedKey.Xml);
+                        var msi=UpdateClient.DownloadWithRetry(info,token,null,null,true);
+                        if(!File.ReadAllBytes(Path.Combine(root,info.FileName)).SequenceEqual(msi))
+                            throw new InvalidDataException("Mirror MSI mismatch");
+                    }
+                    using(var stream=new MemoryStream(bundle))
+                    using(var zip=new System.IO.Compression.ZipArchive(stream,System.IO.Compression.ZipArchiveMode.Read))
+                    {
+                        var expected=UpdateFeed.VerifySetup(File.ReadAllBytes(Path.Combine(root,"share.txt")),FeedKey.Xml);
+                        if(zip.Entries.Count!=5 || zip.GetEntry("先读我.txt")==null) throw new InvalidDataException("Share contents");
+                        foreach(string entry in new[]{expected.FileName,"rules.txt","launchers.txt","profiles.txt"})
+                        using(var input=zip.GetEntry(entry).Open())
+                        using(var file=new MemoryStream())
+                        {
+                            input.CopyTo(file);
+                            if(!file.ToArray().SequenceEqual(File.ReadAllBytes(Path.Combine(root,entry))))
+                                throw new InvalidDataException("Different "+entry);
+                        }
+                    }
+                    if(offline)
+                    {
+                        string path=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N")+".zip");
+                        SharePackage.Save(path,bundle,token);
+                        try
+                        {
+                            bool denied=false;
+                            try { SharePackage.Save(path,new byte[0],token); } catch(IOException) { denied=true; }
+                            if(!denied || !File.ReadAllBytes(path).SequenceEqual(bundle)) throw new InvalidDataException("Unsafe overwrite");
+                        }
+                        finally { File.Delete(path); }
+                        foreach(string bad in new[]{"latest.txt","share.txt","rules.txt","profiles.txt","launchers.txt",".exe"})
+                        {
+                            Func<string,byte[]> altered=delegate(string key) {
+                                var data=File.ReadAllBytes(Path.Combine(root,key));
+                                if(key==bad || bad==".exe" && key.EndsWith(".exe")) data[0]^=1;
+                                return data;
+                            };
+                            try { SharePackage.Build(altered,x=>altered(x.FileName),null,token); }
+                            catch(InvalidDataException) { continue; }
+                            throw new Exception("Exported changed "+bad);
+                        }
+                        Console.WriteLine("PASS share file creation, no overwrite, rejection of altered manifests, installer and rules");
+                    }
+                    Console.WriteLine("PASS "+args[0]+" exact EXE, 3 signed rules and instructions only");
+                    return 0;
+                }
                 RuleChannel channel;
                 switch (args[0])
                 {

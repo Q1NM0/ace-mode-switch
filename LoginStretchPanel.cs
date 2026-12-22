@@ -69,8 +69,8 @@ namespace LocalAceSwitch
                         {
                             if(screen!=null && atSwitch)
                             {
-                                if(ScreenMode.Probe(screen.Id,resolution).IsTrial)
-                                    throw new InvalidOperationException("切换时拉伸需要可保存的分辨率。");
+                                var mode=ScreenMode.Probe(screen.Id,resolution);
+                                mode.Preflight(true,NvidiaScale.ForDisplay(mode.DeviceName));
                                 UserData.Current.WriteStretch("switch",screen.Id,resolution);
                             }
                             else UserData.Current.WriteStretch(null,null);
@@ -82,9 +82,9 @@ namespace LocalAceSwitch
                             !String.Equals(current.Game.Root,game.Game.Root,StringComparison.OrdinalIgnoreCase) ||
                             !String.Equals(current.Game.Launcher,game.Game.Launcher,StringComparison.OrdinalIgnoreCase))
                             throw new InvalidOperationException("游戏或自启项已变化，请重新扫描。");
-                        if(screen==null || !MonitorDevice.List().Any(x=>x.Problem==0 && x.Id==screen.Id))
-                            throw new InvalidOperationException("目标监视器已变化，请重新选择。");
-                        ScreenMode.Probe(screen.Id,resolution);
+                        if(screen==null) throw new InvalidOperationException("请选择目标监视器。");
+                        var display=ScreenMode.Probe(screen.Id,resolution);
+                        display.Preflight(false,NvidiaScale.ForDisplay(display.DeviceName));
                         UserData.Current.WriteStretch(id,screen.Id,resolution);
                     });
                     reloadGames=true;
@@ -187,13 +187,15 @@ namespace LocalAceSwitch
                     try
                     {
                         var display=sizes.Resolve(m.Id,true);
-                        if(atSwitch && games.SelectedIndex==0 && display.IsTrial)
-                            throw new InvalidOperationException("切换时拉伸需要可保存的分辨率。");
+                        bool persist=atSwitch && games.SelectedIndex==0;
+                        var scale=NvidiaScale.ForDisplay(display.DeviceName);
+                        var preflight=display.Preflight(persist,scale);
                         resolution=display.TargetMode.Resolution;
-                        bool auto=NvidiaScale.ForDisplay(display.DeviceName).Supported;
-                        status.Foreground=Accent;
-                        status.Text=atSwitch && games.SelectedIndex==0 ? display.Description+"  ·  将在切换时再次确认" : display.Description+(auto?"  ·  显示器全屏缩放":"  ·  需手动核对缩放")+
-                            (display.IsTrial?"\n临时试用需要保留窗口。":"\n确认后自动退出，用完重新打开工具恢复。");
+                        status.Foreground=scale.Supported ? Ink : Alert;
+                        status.Text=preflight+"\n"+(persist ? "切换时再次确认，回到日常模式时恢复。" :
+                            display.IsTrial ? "试用时请保持窗口开启，用完恢复后再关闭。" :
+                            "确认后自动退出，用完请重新打开工具恢复。");
+                        status.Text+=scale.Supported ? " 请手动核对 NVIDIA 缩放覆盖选项。" : " 开启前需手动确认缩放。";
                         save.IsEnabled=true;
                     }
                     catch(Exception e) { status.Text=e.Message;status.Foreground=Alert; }

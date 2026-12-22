@@ -9,7 +9,7 @@ using System.Threading;
 
 namespace LocalAceSwitch
 {
-    // Entirely in memory. The addresses are parsed only. Neither private key is
+    // Uses one temporary resume fixture. Addresses are parsed only. Neither private key is
     // persisted, and no fixture is an actual Windows Installer package.
     internal static class UpdateTests
     {
@@ -112,10 +112,10 @@ namespace LocalAceSwitch
             var patch = UpdateFeed.Verify(Sign(key,Fields("4.1.10","新")),publicKey);
             Require(patch.IsNewer(new Version(4,1,9,999)) && !patch.IsNewer(new Version(4,2,0)),
                 "Patch numbers must be compared numerically");
-            var release = UpdateFeed.Verify(Sign(key,Fields("4.27.0","升级")),publicKey);
-            Require(release.FileName == "ACE-Mode-Switch-4.27.0-x64.msi" && release.IsNewer(new Version(4,26,0,0)) &&
-                !release.IsNewer(new Version(4,27,0,0)) && !release.IsNewer(new Version(4,28,0,0)),
-                "Offer 4.27 to the previous client only, not to installed or newer clients");
+            var release = UpdateFeed.Verify(Sign(key,Fields("4.28.0","升级")),publicKey);
+            Require(release.FileName == "ACE-Mode-Switch-4.28.0-x64.msi" && release.IsNewer(new Version(4,27,0,0)) &&
+                !release.IsNewer(new Version(4,28,0,0)) && !release.IsNewer(new Version(4,29,0,0)),
+                "Offer 4.28 to the previous client only, not to installed or newer clients");
             var upper = Fields("255.255.65535",new string('测',400));
             upper[3] = MaxSize.ToString(CultureInfo.InvariantCulture);
             var max = UpdateFeed.Verify(Sign(key,upper),publicKey);
@@ -336,17 +336,76 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS verification failures never trigger automatic retry");
         }
 
+        private static void ResumeChecks()
+        {
+            var token=CancellationToken.None;
+            byte[] six={1,2,3,4,5,6};
+            var partial=new MemoryStream();
+            partial.Write(six,0,2);
+            UpdateClient.AcceptBody(partial,new MemoryStream(six,2,4),206,"bytes 2-5/6",4,6,token,null);
+            Require(Digest(partial.ToArray())==Digest(six),"resume offset and total");
+            partial.SetLength(2);
+            Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),206,"bytes 1-5/6",5,6,token,null),"wrong offset");
+            Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),206,"bytes 2-6/7",5,6,token,null),"wrong total");
+            Require(partial.Length==2,"invalid response modified prefix");
+            UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,6,token,null);
+            Require(Digest(partial.ToArray())==Digest(six),"ignored Range must restart");
+            var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
+            var cache=Path.Combine(folder,"Updates","fixture.resume");
+            Directory.CreateDirectory(folder);
+            try
+            {
+                partial.SetLength(2);
+                UpdateClient.StorePrefix(cache,partial);
+                var reloaded=new MemoryStream();
+                UpdateClient.LoadPrefix(cache,reloaded,six.Length);
+                Require(reloaded.Length==2,"retained prefix in new update folder");
+                UpdateClient.AcceptBody(reloaded,new MemoryStream(six,2,4),206,"bytes 2-5/6",4,6,token,null);
+                Require(Digest(reloaded.ToArray())==Digest(six),"disk cache resume");
+                UpdateClient.StorePrefix(cache,null);
+                Require(!File.Exists(cache),"prefix cleanup");
+            }
+            finally
+            {
+                if(File.Exists(cache)) File.Delete(cache);
+                if(Directory.Exists(Path.GetDirectoryName(cache))) Directory.Delete(Path.GetDirectoryName(cache));
+                Directory.Delete(folder);
+            }
+            Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,5,token,null),"oversize response");
+            var mirror=UpdateClient.Mirror("latest.txt");
+            Require(mirror.Host=="github.com" && mirror.AbsolutePath.EndsWith("/releases/latest/download/latest.txt"),"wrong mirror");
+            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.28.0/latest.txt");
+            Reject(()=>UpdateClient.Redirect(link,"http://release-assets.githubusercontent.com/github-production-release-asset/1499013706/asset"),"downgrade");
+            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.28.0/latest.txt"),"foreign release");
+            Reject(()=>UpdateClient.Redirect(link,"https://release-assets.githubusercontent.com/github-production-release-asset/45/asset"),"foreign asset");
+            Reject(()=>UpdateClient.Redirect(UpdateClient.Address,link.AbsoluteUri),"primary redirect");
+            Reject(()=>UpdateClient.Mirror("../other.zip"),"path escape");
+            Console.WriteLine("PASS exact range, no range, oversize, restricted fallback and redirect targets");
+        }
         internal static int Main()
         {
             try
             {
                 Addresses();
+                ResumeChecks();
                 RetryChecks();
                 CancelChecks();
                 using (var key = NewKey())
                 {
                     string publicKey = key.ToXmlString(false);
                     VerifyGood(key,publicKey);
+                    var exe=Fields();
+                    exe[0]="ACE-MODE-SHARE-X64-V1";
+                    exe[2]=Path.ChangeExtension(exe[2],".exe");
+                    var doc=Sign(key,exe);
+                    var share=UpdateFeed.VerifySetup(doc,publicKey);
+                    Require(share.Sha256==Digest(Package) && share.FileName==exe[2],"signed sharing EXE");
+                    Reject(()=>UpdateFeed.Verify(doc,publicKey),"sharing document accepted for MSI");
+                    Reject(()=>UpdateFeed.VerifySetup(Sign(key,Fields()),publicKey),"MSI accepted as sharing EXE");
+                    exe[2]="other.exe";
+                    Reject(()=>UpdateFeed.VerifySetup(Sign(key,exe),publicKey),"foreign setup name");
+                    doc[1]^=1;
+                    Reject(()=>UpdateFeed.VerifySetup(doc,publicKey),"changed setup metadata");
                     VerifyEnvelope(key,publicKey);
                     VerifyBadFields(key,publicKey);
                     PackageChecks(key,publicKey);

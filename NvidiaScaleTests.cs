@@ -39,6 +39,19 @@ namespace LocalAceSwitch
         internal static void Main(string[] args)
         {
             SavedScaling();
+            int live=1,changes=0;
+            var preview=NvidiaScale.Capture(()=>live,(was,wanted)=>{ ++changes; });
+            preview.VerifyBeforeApply(false);
+            live=3;
+            Refused(()=>preview.VerifyBeforeApply(false));
+            Refused(()=>preview.VerifyBeforeApply(true));
+            live=0;
+            preview=NvidiaScale.Capture(()=>live,(was,wanted)=>{ ++changes; });
+            Refused(()=>preview.VerifyBeforeApply(false));
+            preview.VerifyBeforeApply(true);
+            preview.Apply();
+            Assert(changes==0);
+            Console.WriteLine("PASS stale scaling refused before any write, explicit manual choice required for unknown output");
             int current=1, calls=0;
             Action<int,int> write=(expected,value)=>{ Assert(current==expected); current=value; calls++; };
             var same=NvidiaScale.Capture(()=>current,write);

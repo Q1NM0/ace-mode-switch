@@ -47,6 +47,56 @@ namespace LocalAceSwitch
                 CornerRadius = new CornerRadius(9), Padding = new Thickness(14,10,14,11) });
         }
 
+        private void LastSwitchCard(StackPanel rows,Func<Task> preview)
+        {
+            var card=new DockPanel { Margin=new Thickness(0,14,0,5) };
+            var text=new StackPanel();
+            var undo=Command("撤销上次切换",delegate {});
+            undo.Name="UndoLastSwitch";
+            undo.IsEnabled=false;
+            undo.Margin=new Thickness(10,0,0,0);
+            undo.VerticalAlignment=VerticalAlignment.Center;
+            undo.Click+=async delegate { if(undo.IsEnabled) await preview(); };
+            DockPanel.SetDock(undo,Dock.Right);
+            card.Children.Add(undo);
+            text.Children.Add(Line("上次模式切换",Ink,true));
+            try
+            {
+                DateTime? date=InstallLocation.IsInstalled ? Baseline.SwitchTime(new SystemStore()) : null;
+                undo.IsEnabled=date.HasValue;
+                text.Children.Add(Line(date.HasValue ?
+                    date.Value.ToString("yyyy-MM-dd HH:mm")+"   ·   确认前可预览" :
+                    "从 4.28 起，成功切换后只保留最近一次。",Muted));
+            }
+            catch(Exception)
+            {
+                text.Children.Add(Line("无法核对本机账户的上次切换记录。",Alert));
+            }
+            card.Children.Add(text);
+            rows.Children.Add(card);
+        }
+
+        private Window UndoReview(Window owner,Plan plan,DisplayRecord display,string problem)
+        {
+            var list=new StackPanel();
+            bool ready=plan.UndoMode.HasValue && plan.Issues.Count==0 && plan.Edits.Count>0;
+            if(ready)
+            {
+                list.Children.Add(Line("将恢复「"+Engine.Name(plan.UndoMode.Value)+"」",Ink,true));
+                if(display!=null) Note(list,"保存后将恢复原显示设置　"+display.Original,false);
+                else if(problem!=null) Note(list,"上次显示记录无法读取。撤销后请从首页核对显示设置。",true);
+                else Note(list,"保留当前显示设置，不自动开启拉伸。",false);
+                Note(list,"只还原上次切换改过的启动设置，包括游戏自启。保留首次备份、极简启动和拉伸偏好。完成后请按首页提示重启。",false);
+                foreach(var edit in plan.Edits) ChangeRow(list,edit,true);
+            }
+            else foreach(var issue in plan.Issues) Note(list,issue,true);
+            var review=Sheet("撤销上次切换",ready ?
+                "仅限本机和当前账户。系统启动设置影响整台电脑。此记录只能撤销一次。" :
+                "当前无法安全撤销，设置保持不变。",list,ready ? "确认撤销" : null);
+            review.Owner=owner;
+            return review;
+        }
+
         // Showing this window never commits anything. Sheet focuses Cancel, and
         // leaves out the confirmation button if the plan is informational only.
         private Window RegistrationPreview(Window owner, RegistrationPlan plan, bool restore)
@@ -193,6 +243,57 @@ namespace LocalAceSwitch
                 if (status.Visibility == Visibility.Visible) status.BringIntoView();
             };
             Action refresh = null;
+            Func<Task> undo=async delegate {
+                if(closed || busy || applying || !panel.IsVisible || !rows.IsEnabled) return;
+                rows.IsEnabled=false;
+                report("正在核对上次切换与当前设置…",Muted);
+                bool recheck=false;
+                try
+                {
+                    var plan=await Task.Run(()=>Engine.UndoPreview(new SystemStore()));
+                    if(closed || !panel.IsVisible) return;
+                    report("",Muted);
+                    bool daily=plan.UndoMode==Mode.Daily;
+                    if(daily) RefreshDisplayRecord();
+                    var display=daily ? savedDisplay : null;
+                    string problem=daily ? displayProblem : null;
+                    var dialog=UndoReview(panel,plan,display,problem);
+                    if(dialog.ShowDialog()!=true || closed || !panel.IsVisible ||
+                        !plan.UndoMode.HasValue || plan.Issues.Count!=0 || plan.Edits.Count==0) return;
+                    writing=applying=true;
+                    ((FrameworkElement)panel.Content).IsEnabled=false;
+                    report("正在撤销上次切换…",Muted);
+                    Action recover=display==null ? null : new Action(()=>RecoverDisplay(display));
+                    var failure=await Task.Run(()=>RetainedDisplay.Commit(daily,()=>Engine.UndoSwitch(plan),recover));
+                    if(closed || !panel.IsVisible) return;
+                    if(failure!=null) problem=failure.Message;
+                    string result="已恢复「"+Engine.Name(plan.UndoMode.Value)+"」。"+
+                        (problem!=null ? "请在首页核对显示设置。" : display==null ? "" : "已恢复原显示设置。");
+                    refresh();
+                    report(result,problem==null ? Ink : Alert);
+                    await RefreshView(result);
+                    if(problem!=null && !closed && panel.IsVisible)
+                        MessageBox.Show(panel,result+"\n\n"+problem,"请核对显示设置",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                catch(Exception e)
+                {
+                    if(!closed && panel.IsVisible)
+                    {
+                        report(e.Message,Alert);
+                        recheck=writing;
+                    }
+                }
+                finally
+                {
+                    if(writing) writing=applying=false;
+                    if(!closed && panel.IsVisible)
+                    {
+                        ((FrameworkElement)panel.Content).IsEnabled=true;
+                        rows.IsEnabled=true;
+                    }
+                }
+                if(recheck && !closed) await RefreshView();
+            };
             Func<BackupItem,Task> preview = async delegate(BackupItem item) {
                 if (closed || busy || applying || !panel.IsVisible || !rows.IsEnabled) return;
                 bool restore = item != null;
@@ -237,6 +338,7 @@ namespace LocalAceSwitch
             refresh = delegate {
                 rows.Children.Clear();
                 OriginalBackupCard(rows);
+                LastSwitchCard(rows,undo);
                 var roots = new List<string>();
                 bool installed = false;
                 try

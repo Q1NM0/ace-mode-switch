@@ -23,8 +23,48 @@ namespace LocalAceSwitch
             (ace ? s.Daily : s.Ace).Edits.Add(new Edit());
             return s;
         }
+        private static void CheckLastMode()
+        {
+            var s=Sample(false);
+            var boot=new Edit { Slot=new Slot { Service="ACE-BOOT",Name="Start" },
+                Before=Setting.From(1), After=Setting.From(4) };
+            var tray=new Edit { Slot=new Slot { Name="ACE-Tray",Path=@"Software\Microsoft\Windows\CurrentVersion\Run" },
+                Before=Setting.From(@"D:\Users\Secret\ACE-Tray.exe"), After=Setting.From(null) };
+            s.Daily.Edits.Add(boot);
+            s.Daily.Edits.Add(tray);
+            s.Daily.Edits.Add(new Edit { Slot=new Slot {Name="TrayCommand"} });
+            s.Daily.Edits.Add(new Edit { Slot=new Slot {Name="PausedComponents"} });
+            s.Daily.Edits.Add(new Edit { Slot=new Slot {Name="LocalAceSwitch.China"},GameTransfer=true });
+            Check(!Diagnostics.Review(s,true).Problems.Any(x=>x.Contains("上次")),"no baseline on legacy machines");
+            s.LastApplied=Mode.Daily;
+            var warning=Diagnostics.Review(s,true);
+            Check(warning.Problems.Count==1 && warning.Warning &&
+                warning.Problems[0].Contains("上次") && warning.Problems[0].Contains("日常模式") &&
+                warning.Problems[0].Contains("2 项"),"verified last mode should identify only the two startup differences");
+            Check(s.Daily.Edits.Count==5 && s.Daily.Edits[0]==boot && s.Daily.Edits[1]==tray &&
+                Object.Equals(boot.Before.Data,1),"checking must not change the plan");
+            var support=Diagnostics.SupportReport(s,false,false);
+            Check(support.Contains("日常模式") && support.Contains("2 项") && !support.Contains("Secret") &&
+                !support.Contains(@"D:\"),"startup differences should be safe to share");
+            s.LegacyDaily=true;
+            boot.Before=Setting.From(3);
+            Check(Diagnostics.Review(s,true).Differences.Contains(boot),"verified last mode should also detect a changed manual-start driver");
+            s.LegacyDaily=false;
+            s.Daily.Edits.Clear();
+            Check(!Diagnostics.Review(s,true).Warning,"cleared drift on refresh");
+            s.LastApplied=Mode.Ace;
+            s.Ace.Edits.Clear();
+            s.Ace.Edits.Add(new Edit { Slot=new Slot {Service="ACE-BOOT",Name="Start"},
+                Before=Setting.From(4), After=Setting.From(1) });
+            Check(Diagnostics.Review(s,true).Problems.Any(x=>x.Contains("上次") && x.Contains("ACE 模式")),
+                "matching the other preset does not erase evidence of a change");
+            s.Ace.Edits.Clear();
+            s.Ace.Issues.Add("权限不足");
+            Check(!Diagnostics.Review(s,true).Problems.Any(x=>x.Contains("上次")),"unreadable is not drift");
+        }
         private static void Main()
         {
+            CheckLastMode();
             var s = Sample(false);
             var data=new ComponentReport.Inventory();
             data.UnreadableStatus("AntiCheatExpert Protection",false,272,4,new UnauthorizedAccessException("SecretName"));

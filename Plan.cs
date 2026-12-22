@@ -24,6 +24,7 @@ namespace LocalAceSwitch
                 if (Service != null) return Service == "ACE-BOOT" ? "ACE 预启动驱动" : Service;
                 if (MachinePause) return "组件原启动设置";
                 if (Path == @"SOFTWARE\LocalAceSwitch\Profiles") return "本机配置备份";
+                if (Path == UserData.SwitchPath) return "上次切换记录";
                 if (Path == @"Software\LocalAceSwitch\PausedGames")
                     return Name=="LocalAceSwitch.China" ? "无畏契约自启选择" : "游戏自启选择";
                 if (Path == @"Software\LocalAceSwitch\Preferences")
@@ -126,6 +127,11 @@ namespace LocalAceSwitch
         }
         internal virtual Setting Read(Slot slot)
         {
+            if (slot.Path == UserData.SwitchPath)
+            {
+                CheckProfile(slot);
+                return Setting.From(InstallLocation.IsInstalled ? UserData.Current.ReadSwitch() : null);
+            }
             if (slot.Path == UserData.ProfilePath && InstallLocation.IsInstalled)
             {
                 CheckProfile(slot);
@@ -140,6 +146,15 @@ namespace LocalAceSwitch
         }
         internal virtual void Write(Slot slot, Setting value)
         {
+            if (slot.Path == UserData.SwitchPath)
+            {
+                CheckProfile(slot);
+                if (value.Data == null ? value.Kind != RegistryValueKind.None :
+                    value.Kind != RegistryValueKind.Binary || !(value.Data is byte[]))
+                    throw new InvalidOperationException("上次切换记录类型异常。");
+                UserData.Current.WriteSwitch((byte[])value.Data);
+                return;
+            }
             if (slot.Path == UserData.ProfilePath && InstallLocation.IsInstalled)
             {
                 CheckProfile(slot);
@@ -229,6 +244,8 @@ namespace LocalAceSwitch
         internal bool Restart { get; set; }
         internal bool? ClientTrusted { get; set; }
         internal DateTime? BackupTime { get; set; }
+        internal Mode? UndoMode { get; set; }
+        internal Setting UndoToken { get; set; }
         private readonly SystemStore store;
         internal Plan(SystemStore store) { this.store = store; }
         internal string[] Names(RegistryHive hive, RegistryView view, string path) { return store.Names(hive, view, path); }
@@ -264,7 +281,9 @@ namespace LocalAceSwitch
         }
         internal bool Matches(Plan other)
         {
-            if (other == null || OpenClient != other.OpenClient || Edits.Count != other.Edits.Count || !Issues.SequenceEqual(other.Issues)
+            if (other == null || UndoMode != other.UndoMode ||
+                (UndoToken==null)!=(other.UndoToken==null) || (UndoToken!=null && !UndoToken.Same(other.UndoToken)) ||
+                OpenClient != other.OpenClient || Edits.Count != other.Edits.Count || !Issues.SequenceEqual(other.Issues)
                 || !String.Equals(ClientPath, other.ClientPath, StringComparison.OrdinalIgnoreCase)
                 || !MissingFiles.SequenceEqual(other.MissingFiles,StringComparer.OrdinalIgnoreCase)
                 || !Unverified.SequenceEqual(other.Unverified,StringComparer.OrdinalIgnoreCase)

@@ -611,7 +611,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.27　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.28　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };

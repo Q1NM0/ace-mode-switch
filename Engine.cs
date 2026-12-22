@@ -190,6 +190,8 @@ namespace LocalAceSwitch
             state.TrayFile = FileAvailable(state,Path.Combine(Files,"AntiCheatExpert","ACE-Tray.exe"));
             state.Helper = FileAvailable(state,LauncherPlan.LoginHelper);
             state.HasBackup = Baseline.Exists(store);
+            try { state.LastApplied=Baseline.LastApplied(store); }
+            catch(Exception) { state.LastApplied=null; } // A damaged undo must not hide live status.
             state.HasPause = store.Read(PausePlan.Record).Data != null;
             state.Components = ComponentReport.Inspect();
             PausePlan.DescribeCoverage(state.Daily,state.Components);
@@ -346,6 +348,9 @@ namespace LocalAceSwitch
                     var now = Recovery(store,discard);
                     if (!now.Matches(preview) || now.Issues.Count != 0 || now.Edits.Count == 0)
                         throw new InvalidOperationException("恢复预览已变化，未写入设置。请刷新后重试。");
+                    var last=store.Read(Baseline.LastSwitch);
+                    if(last.Data!=null)
+                        now.Edits.Add(new Edit { Slot=Baseline.LastSwitch, Before=last, After=Setting.From(null) });
                     ApplyReadBack(store,now);
                 });
                 Activity.Log("配置备份", discard ? "已放弃旧备份，未更改配置" : "已恢复原设置");
@@ -400,6 +405,62 @@ namespace LocalAceSwitch
                 "登记与文件检查结果不一致。请刷新状态，核对「故障诊断」。");
             plan.Check(report.CanPause, report.ServiceAccessDenied ? DeniedStatus : report.Unknown ? UnknownUse : Occupied);
         }
+        internal static Plan UndoPreview(SystemStore store)
+        {
+            var plan=Baseline.SwitchPreview(store);
+            if(plan.Issues.Count!=0 || !plan.UndoMode.HasValue || plan.Edits.Count==0) return plan;
+            var entry=plan.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
+            plan.Check(entry==null || StartupAudit.Parse(entry as string)!=null,"登录核对项已变化，请先核对启动设置。");
+            plan.Check(File.Exists(LauncherPlan.LoginHelper),"缺少登录助手，请先修复安装。");
+            var observation=store.ObserveComponents();
+            if(plan.UndoMode==Mode.Daily)
+            {
+                PausePlan.DescribeCoverage(plan,observation);
+                CheckIdle(plan,observation);
+            }
+            else CheckGame(plan,observation);
+            return plan;
+        }
+        internal static void CommitUndo(SystemStore store,Plan preview)
+        {
+            var plan=UndoPreview(store);
+            if(plan.Issues.Count!=0 || !plan.UndoMode.HasValue || plan.Edits.Count==0 || !plan.Matches(preview))
+                throw new InvalidOperationException("撤销预览已变化，未写入设置。请重新核对。");
+            Mode target=plan.UndoMode.Value;
+            var transaction=Baseline.WithBackup(store,plan);
+            AddAudit(plan,transaction,target);
+            transaction.Edits.Add(new Edit { Slot=Baseline.LastSwitch, Before=plan.UndoToken, After=Setting.From(null) });
+            transaction.Apply(delegate {
+                var check=Build(store,target);
+                if(check.Issues.Count!=0 || check.Edits.Count!=0 ||
+                    transaction.Edits.Any(e=>!store.Read(e.Slot).Same(e.After)))
+                    throw new InvalidOperationException("撤销后回读与切换前配置不一致。");
+            });
+        }
+        internal static void UndoSwitch(Plan preview)
+        {
+            try
+            {
+                WithLock(()=>CommitUndo(new SystemStore(),preview));
+                Activity.Log("撤销切换","已恢复切换前的启动设置。");
+            }
+            catch(Exception e) { Activity.Log("撤销失败",FailureReason(e)); throw; }
+        }
+        // Never replay the previous boot's command. Recompute pending restart
+        // and login status against this boot and the current minimal preference.
+        private static void AddAudit(Plan plan,Plan changes,Mode mode)
+        {
+            var entry=plan.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
+            var previous=StartupAudit.Parse(entry as string);
+            if(entry!=null && previous==null)
+                throw new InvalidOperationException("登录检查项名称已被占用，未写入。");
+            long boot=StartupAudit.BootTime();
+            bool restart=NeedsRestart(mode,plan,Running("ACE-BOOT"),previous ?? LocalRestart(plan),boot);
+            bool minimal=IsMinimal(plan);
+            RememberRestart(changes,mode==Mode.Ace,minimal && restart,boot);
+            changes.Set(User,Native,StartupAudit.Run,StartupAudit.Name,
+                minimal ? null : StartupAudit.Create(mode==Mode.Ace,restart,boot));
+        }
         internal static void Commit(SystemStore store, Mode mode, Plan preview, bool protect = false,Action saveOption=null,GameChoices games=null)
         {
             if (preview.OpenClient && !ClientInfo.VerifyPublisher(preview.ClientPath))
@@ -407,6 +468,16 @@ namespace LocalAceSwitch
             // Complete potentially slow installation and signature checks first,
             // then recheck mode settings and game occupancy just before writing.
             var refreshed=mode==Mode.Ace && games!=null && games.Changed ? GameStartup.SwitchOptions(store) : null;
+            bool knownOrigin=false;
+            if(protect)
+            {
+                try
+                {
+                    var prior=Build(store,mode==Mode.Ace ? Mode.Daily : Mode.Ace);
+                    knownOrigin=prior.Issues.Count==0 && prior.Edits.Count==0;
+                }
+                catch(Exception) { knownOrigin=false; }
+            }
             Plan plan = Build(store, mode, preview.OpenClient);
             if (plan.Edits.Count > 0)
             {
@@ -425,16 +496,8 @@ namespace LocalAceSwitch
             var changes = protect ? Baseline.WithBackup(store,plan) : plan;
             if (protect && plan.Edits.Count > 0 && changes.Issues.Count == 0)
             {
-                var entry = plan.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
-                var previous = StartupAudit.Parse(entry as string);
-                if (entry != null && previous == null)
-                    throw new InvalidOperationException("登录检查项名称已被占用，未写入。");
-                long boot = StartupAudit.BootTime();
-                bool restart = NeedsRestart(mode,plan,Running("ACE-BOOT"),previous ?? LocalRestart(plan),boot);
-                bool minimal=IsMinimal(plan);
-                RememberRestart(changes,mode==Mode.Ace,minimal && restart,boot);
-                changes.Set(User,Native,StartupAudit.Run,StartupAudit.Name,
-                    minimal ? null : StartupAudit.Create(mode == Mode.Ace,restart,boot));
+                Baseline.SaveSwitch(store,mode,plan,changes,knownOrigin);
+                AddAudit(plan,changes,mode);
             }
             changes.Apply(delegate {
                 Plan actual = Build(store, mode, preview.OpenClient);
@@ -451,6 +514,7 @@ namespace LocalAceSwitch
     internal sealed class Snapshot
     {
         internal Plan Daily, Ace;
+        internal Mode? LastApplied;
         internal string Driver, Tray, Integrity;
         internal DateTime Checked;
         internal StartupAudit Audit, LocalRestart;
@@ -536,7 +600,7 @@ namespace LocalAceSwitch
         }
         internal string ReportWithStatus(string status)
         {
-            return "ACE 模式切换 4.27　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
+            return "ACE 模式切换 4.28　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
                 "\r\n状态　" + status + "\r\n本次开机\r\nACE 预启动驱动　" + Driver +
                 "\r\nACE 托盘　" + Tray + "\r\n内存完整性　" + Integrity +
                 "\r\nACE 安装检查　" + Duplicates.Summary +

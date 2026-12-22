@@ -627,6 +627,53 @@ namespace LocalAceSwitch
             }
             Console.WriteLine("PASS delayed activation, wrong Hz, silent failure, partial rollback and retry (mock)");
         }
+        private static void Preflight()
+        {
+            var f=new Fake();
+            var other=new MonitorItem { Id=@"DISPLAY\ABC1234\4&122&0&UID2",Problem=22 };
+            var selected=new MonitorItem { Id=Id,Problem=0 };
+            Func<MonitorItem[]> list=()=>new[]{other,selected};
+            int writes=0,scaling=1;
+            var scale=NvidiaScale.Capture(()=>scaling,(was,wanted)=>{ ++writes; });
+            var plan=f.Probe();
+            string text=plan.PreflightOn(true,list,scale);
+            Require(text.Contains("预检") && text.Contains("监视器") && text.Contains("144 Hz") &&
+                text.Contains("缩放已匹配"),"preflight identifies selected screen, rate and scaling");
+            selected.Problem=22;
+            Refused(()=>plan.PreflightOn(true,list,scale));
+            selected.Problem=0;
+            Refused(()=>plan.PreflightOn(false,()=>new[]{other},scale));
+            Refused(()=>plan.PreflightOn(false,()=>new[]{selected,selected},scale));
+            f.Saved.Hz=75;
+            Require(Refused(()=>plan.PreflightOn(true,list,scale)).Contains("保存"),"persistent mismatch");
+            plan.PreflightOn(false,list,scale);
+            f.Saved=f.Now;
+            f.Modes.RemoveAll(x=>x.Matches(Value()));
+            Refused(()=>plan.PreflightOn(true,list,scale));
+            plan=f.Probe();
+            scaling=5;
+            scale=NvidiaScale.Capture(()=>scaling,(was,wanted)=>{ ++writes; });
+            text=plan.PreflightOn(true,list,scale);
+            Require(text.Contains("120 Hz") && text.Contains("144") && text.Contains("将切换"),
+                "lower supported refresh and pending scaling disclosed");
+            var manual=NvidiaScale.Capture(()=>0,(was,wanted)=>{ ++writes; });
+            Require(plan.PreflightOn(false,list,manual).Contains("手动"),"unknown scaling is not verified");
+            f.Paths=new string[]{"new-link"};
+            Refused(()=>plan.PreflightOn(false,list,scale));
+            f.Paths=new string[]{"link2"};
+            f.Map[0].Left=f.Map[1].Left;
+            Refused(()=>plan.PreflightOn(false,list,scale));
+            Require(f.Tests==0 && f.Persists==0 && f.Writes.Count==0 && writes==0,"no mode tests or writes");
+            var trial=new Fake { Custom=new Display.Trial {
+                Apply=()=>{++writes;},Restore=()=>{++writes;}
+            }};
+            trial.Modes.RemoveAll(m=>m.X==1568);
+            var temporary=trial.Probe();
+            Require(Refused(()=>temporary.PreflightOn(true,list,scale)).Contains("临时"),"no persistent trial");
+            Require(temporary.PreflightOn(false,list,scale).Contains("临时试用") && writes==0 &&
+                trial.Tests==0 && trial.Persists==0 && trial.Writes.Count==0,"temporary preflight only");
+            Console.WriteLine("PASS read-only preflight, two monitors, saved mode, exact Hz, scaling and stale selection");
+        }
         // No actual ChangeDisplaySettingsEx call, including no CDS_TEST.
         private static void Inspect()
         {
@@ -640,6 +687,7 @@ namespace LocalAceSwitch
                 {
                     var mode=Display.Probe(d.Id);
                     mode.VerifyTarget();
+                    Console.WriteLine(mode.Preflight(true,NvidiaScale.ForDisplay(mode.DeviceName)));
                     Console.WriteLine("{0} {1} {2}",mode.DeviceName,mode.IsTrial ? "trial available" : "supports",mode.Description);
                 }
                 catch(InvalidOperationException e) { Console.WriteLine("Unavailable: "+e.Message); }
@@ -651,7 +699,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }

@@ -53,6 +53,7 @@ namespace LocalAceSwitch
             }, ()=>true);
             from.Migrate();
             from.WriteStretch("china",monitor);
+            from.WriteSwitch(backup);
             new AccountData(active,"",other,() => new AccountData.Record()).Migrate();
             string target = DataLocation.Suggested(Directory.CreateDirectory(Path.Combine(root,"新位置")).FullName);
             Check(DataLocation.Suggested(target) == target && Path.GetFileName(target) == DataLocation.Name,
@@ -68,7 +69,8 @@ namespace LocalAceSwitch
             DataLocation.Move(program,active,target,sid,delegate(string verified)
             {
                 Check(verified == target && File.Exists(Path.Combine(target,sid,"profile.bin")) &&
-                    File.Exists(Path.Combine(target,sid,AccountData.StretchFile)),
+                    File.Exists(Path.Combine(target,sid,AccountData.StretchFile)) &&
+                    File.Exists(Path.Combine(target,sid,AccountData.SwitchFile)),
                     "Pointer changed before copy completed");
                 active = verified;
             });
@@ -97,17 +99,19 @@ namespace LocalAceSwitch
             copy.Migrate();
             Check(copy.ReadBackup().SequenceEqual(backup) && copy.CheckOnLaunch == false &&
                 copy.ReadStretch().SequenceEqual(new[]{"china",monitor}) &&
+                copy.ReadSwitch().SequenceEqual(backup) &&
                 copy.ReadRecent().Single() == "测试历史", "Post-move profile mismatch");
             copy.WriteStretch(null,null);
+            copy.WriteSwitch(null);
             copy.WriteBackup(null);
             copy.WriteRecent(new string[0]);
             copy.CheckOnLaunch = true;
             copy.Migrate();
             Check(copy.ReadBackup() == null && copy.ReadRecent().Length == 0 && copy.CheckOnLaunch == true &&
-                copy.ReadStretch().Length==0,
+                copy.ReadStretch().Length==0 && copy.ReadSwitch()==null,
                 "Post-move changes reverted on next start");
             Check(from.ReadBackup().SequenceEqual(backup) && from.ReadRecent().Length == 1 && from.CheckOnLaunch == false &&
-                from.ReadStretch().SequenceEqual(new[]{"china",monitor}),
+                from.ReadStretch().SequenceEqual(new[]{"china",monitor}) && from.ReadSwitch().SequenceEqual(backup),
                 "Changes reached original copy");
             var failed = Path.Combine(root,"提交失败");
             Rejected(() => DataLocation.Move(program,active,failed,sid,path => { throw new IOException("Simulated failure"); }));

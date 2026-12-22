@@ -64,7 +64,7 @@ namespace LocalAceSwitch
                 socket.SocketErrorCode == SocketError.NetworkReset);
         }
 
-        // Only the GET is retried. Every attempt gets a fresh request and buffer.
+        // Only the GET is retried. Verified metadata fixes the size of any resumable payload.
         // Authentication, package checks, staging and installer launch remain outside.
         internal static byte[] FetchWithRetry(Func<byte[]> fetch, CancellationToken token,
             IProgress<int> retry, Action<TimeSpan> wait = null)
@@ -98,55 +98,137 @@ namespace LocalAceSwitch
             }
         }
 
-        // Runs on a worker thread. Abort covers both connection setup and body reads.
-        private static byte[] Fetch(Uri address, int max, int seconds, CancellationToken token,
-            IProgress<int> progress, bool exactSize = false)
+        private const string Repository="/Q1NM0/ace-mode-switch/releases/";
+        private const string AssetRoot="/github-production-release-asset/1499013706/";
+        internal static Uri Mirror(string name)
+        {
+            if(!System.Text.RegularExpressions.Regex.IsMatch(name,
+                @"\A(?:(?:latest|share|rules|launchers|profiles)\.txt|ACE-Mode-Switch-[0-9]+\.[0-9]+\.[0-9]+-x64\.(?:exe|msi))\z"))
+                throw new InvalidDataException("未知下载文件。");
+            return new Uri("https://github.com"+Repository+"latest/download/"+name);
+        }
+        internal static Uri Redirect(Uri from,string location)
+        {
+            Uri next;
+            if(from.Host!="github.com" || !from.AbsolutePath.StartsWith(Repository,StringComparison.Ordinal) ||
+                String.IsNullOrEmpty(location) || location.Length>8192 || !Uri.TryCreate(from,location,out next) ||
+                next.Scheme!="https" || !next.IsDefaultPort || next.UserInfo!="" || next.Fragment!="")
+                throw new InvalidDataException("下载地址未通过验证。");
+            if(next.Host=="github.com" && next.Query=="" &&
+                next.AbsolutePath.StartsWith(Repository+"download/",StringComparison.Ordinal) &&
+                System.Text.RegularExpressions.Regex.IsMatch(next.AbsolutePath.Substring(Repository.Length),
+                    @"\Adownload/v[0-9]+\.[0-9]+\.[0-9]+/"+
+                    System.Text.RegularExpressions.Regex.Escape(Path.GetFileName(from.AbsolutePath))+@"\z")) return next;
+            if(next.Host=="release-assets.githubusercontent.com" &&
+                next.AbsolutePath.StartsWith(AssetRoot,StringComparison.Ordinal)) return next;
+            throw new InvalidDataException("备用下载地址未通过验证。");
+        }
+
+        internal static void AcceptBody(MemoryStream buffer,Stream input,int status,string range,long length,
+            int total,CancellationToken token,IProgress<int> progress)
         {
             token.ThrowIfCancellationRequested();
-            var request = (HttpWebRequest)WebRequest.Create(address);
-            request.AllowAutoRedirect = false;
-            request.UseDefaultCredentials = false;
-            request.Credentials = null;
-            request.CookieContainer = null;
-            request.UserAgent = "AceModeSwitch-Update";
-            request.AutomaticDecompression = DecompressionMethods.None;
-            request.Timeout = request.ReadWriteTimeout = seconds * 1000;
-            request.CachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
-            request.Headers[HttpRequestHeader.CacheControl] = "no-cache";
-            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(token))
-            using (deadline.Token.Register(request.Abort))
+            if(status==206)
             {
-                deadline.CancelAfter(seconds * 1000);
-                try
+                string expected=String.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "bytes {0}-{1}/{2}",buffer.Length,total-1,total);
+                if(buffer.Length<=0 || range!=expected || length>=0 && length!=total-buffer.Length)
+                    throw new InvalidDataException("续传位置或文件长度不匹配。");
+            }
+            else if(status==200 && String.IsNullOrEmpty(range) && (length<0 || length==total))
+                buffer.SetLength(0); // This source did not honor Range.
+            else throw new InvalidDataException("安装包长度不符。");
+            buffer.Position=buffer.Length;
+            byte[] chunk=new byte[16384];
+            int read,last=-1;
+            while((read=input.Read(chunk,0,chunk.Length))!=0)
+            {
+                token.ThrowIfCancellationRequested();
+                if(read>total-buffer.Length) throw new InvalidDataException("安装包超过限定大小。");
+                buffer.Write(chunk,0,read);
+                int value=(int)(100L*buffer.Length/total);
+                if(progress!=null && last!=value) { last=value; progress.Report(value); }
+            }
+            token.ThrowIfCancellationRequested();
+            if(buffer.Length!=total) throw new WebException("下载中断。",WebExceptionStatus.ConnectionClosed);
+        }
+
+        // Only the fixed GitHub release endpoint can redirect to an asset. No credentials or cookies.
+        private static byte[] Fetch(Uri address,int max,int seconds,CancellationToken token,
+            IProgress<int> progress,MemoryStream partial=null)
+        {
+            using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(token))
+            {
+                deadline.CancelAfter(seconds*1000);
+                for(int hop=0;hop<=3;hop++)
                 {
-                    using (var response = (HttpWebResponse)request.GetResponse())
+                    token.ThrowIfCancellationRequested();
+                    var request=(HttpWebRequest)WebRequest.Create(address);
+                    request.AllowAutoRedirect=false;
+                    request.UseDefaultCredentials=false;
+                    request.Credentials=null;
+                    request.CookieContainer=null;
+                    request.UserAgent="AceModeSwitch-Update";
+                    request.AutomaticDecompression=DecompressionMethods.None;
+                    request.Timeout=request.ReadWriteTimeout=seconds*1000;
+                    request.CachePolicy=new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
+                    request.Headers[HttpRequestHeader.CacheControl]="no-cache";
+                    if(partial!=null && partial.Length>0) request.AddRange(partial.Length);
+                    using(deadline.Token.Register(request.Abort))
+                    try
                     {
-                        if (response.StatusCode != HttpStatusCode.OK || response.ResponseUri != address ||
-                            response.ContentLength == 0 || response.ContentLength > max ||
-                            exactSize && response.ContentLength >= 0 && response.ContentLength != max ||
-                            !String.IsNullOrEmpty(response.ContentEncoding) && response.ContentEncoding != "identity")
-                            throw new InvalidDataException("更新站没有返回预期文件。");
-                        using (var body = response.GetResponseStream())
-                        using (var output = new MemoryStream())
+                        using(var response=(HttpWebResponse)request.GetResponse())
                         {
-                            CopyBounded(body,output,max,deadline.Token,progress);
-                            if (response.ContentLength >= 0 && output.Length != response.ContentLength)
-                                throw new InvalidDataException("下载不完整。");
-                            return output.ToArray();
+                            int code=(int)response.StatusCode;
+                            if(response.ResponseUri!=address) throw new InvalidDataException("下载地址已变化。");
+                            if(code==301 || code==302 || code==303 || code==307 || code==308)
+                            {
+                                address=Redirect(address,response.Headers["Location"]);
+                                continue;
+                            }
+                            if(response.ContentLength==0 || response.ContentLength>max ||
+                                !String.IsNullOrEmpty(response.ContentEncoding) && response.ContentEncoding!="identity")
+                                throw new InvalidDataException("更新站没有返回预期文件。");
+                            using(var body=response.GetResponseStream())
+                            {
+                                if(partial!=null)
+                                {
+                                    AcceptBody(partial,body,code,response.Headers["Content-Range"],
+                                        response.ContentLength,max,deadline.Token,progress);
+                                    return partial.ToArray();
+                                }
+                                if(code!=200) throw new InvalidDataException("更新站没有返回预期清单。");
+                                using(var output=new MemoryStream())
+                                {
+                                    CopyBounded(body,output,max,deadline.Token,null);
+                                    if(response.ContentLength>=0 && output.Length!=response.ContentLength)
+                                        throw new WebException("清单下载中断。",WebExceptionStatus.ConnectionClosed);
+                                    return output.ToArray();
+                                }
+                            }
                         }
                     }
+                    catch(Exception error)
+                    {
+                        var web=error as WebException;
+                        if(deadline.IsCancellationRequested && (error is OperationCanceledException ||
+                            error is IOException && !(error is InvalidDataException) || error is ObjectDisposedException ||
+                            web!=null && web.Status==WebExceptionStatus.RequestCanceled))
+                            throw new TimeoutException("更新请求超时。",error);
+                        throw;
+                    }
                 }
-                catch (Exception error)
-                {
-                    // Don't reclassify a bad response or TLS failure when a timer races it.
-                    var web = error as WebException;
-                    if (deadline.IsCancellationRequested && (error is OperationCanceledException ||
-                        error is IOException || error is ObjectDisposedException ||
-                        web != null && web.Status == WebExceptionStatus.RequestCanceled))
-                        throw new TimeoutException("更新请求超时。",error);
-                    throw;
-                }
+                throw new InvalidDataException("备用下载重定向过多。");
             }
+        }
+
+        internal static byte[] ReadDocument(string name,int limit,CancellationToken token,IProgress<int> retry,
+            bool mirrorOnly=false)
+        {
+            var backup=Mirror(name);
+            int attempt=0;
+            return FetchWithRetry(()=>Fetch(mirrorOnly || attempt++==1 ? backup : new Uri(Address,name),
+                limit,12,token,null),token,retry);
         }
 
         internal static void CopyBounded(Stream input, Stream target, int limit, CancellationToken token, IProgress<int> progress)
@@ -165,51 +247,121 @@ namespace LocalAceSwitch
             token.ThrowIfCancellationRequested();
         }
 
-        internal static byte[] FetchRules(int limit, CancellationToken token, IProgress<int> retry)
-        {
-            var address = new Uri(Address,"rules.txt");
-            return FetchWithRetry(() => Fetch(address,limit,12,token,null),token,retry);
-        }
+        internal static byte[] FetchRules(int limit,CancellationToken token,IProgress<int> retry)
+        { return ReadDocument("rules.txt",limit,token,retry); }
 
-        internal static byte[] FetchLaunchers(int limit, CancellationToken token, IProgress<int> retry)
-        {
-            var address = new Uri(Address,"launchers.txt");
-            return FetchWithRetry(() => Fetch(address,limit,12,token,null),token,retry);
-        }
+        internal static byte[] FetchLaunchers(int limit,CancellationToken token,IProgress<int> retry)
+        { return ReadDocument("launchers.txt",limit,token,retry); }
 
-        internal static byte[] FetchProfiles(int limit, CancellationToken token, IProgress<int> retry)
-        {
-            var address = new Uri(Address,"profiles.txt");
-            return FetchWithRetry(() => Fetch(address,limit,12,token,null),token,retry);
-        }
+        internal static byte[] FetchProfiles(int limit,CancellationToken token,IProgress<int> retry)
+        { return ReadDocument("profiles.txt",limit,token,retry); }
 
         internal static ReleaseInfo Check(CancellationToken token)
-        {
-            return CheckWithRetry(token,null);
-        }
+        { return CheckWithRetry(token,null); }
 
-        internal static ReleaseInfo CheckWithRetry(CancellationToken token, IProgress<int> retry)
+        internal static ReleaseInfo CheckWithRetry(CancellationToken token,IProgress<int> retry)
         {
-            byte[] bytes = FetchWithRetry(() => Fetch(Address,UpdateFeed.ManifestLimit,12,token,null),token,retry);
-            var info = UpdateFeed.Verify(bytes,FeedKey.Xml);
+            var info=UpdateFeed.Verify(ReadDocument("latest.txt",UpdateFeed.ManifestLimit,token,retry),FeedKey.Xml);
             token.ThrowIfCancellationRequested();
             return info;
         }
+        internal static byte[] Download(ReleaseInfo info,CancellationToken token,IProgress<int> progress)
+        { return DownloadWithRetry(info,token,progress,null); }
 
-        internal static byte[] Download(ReleaseInfo info, CancellationToken token, IProgress<int> progress)
+        // Partial payloads are never executable or trusted. Only a fully verified payload can be staged.
+        private static string ResumePath(ReleaseInfo info)
         {
-            return DownloadWithRetry(info,token,progress,null);
+            try
+            {
+                if(!InstallLocation.IsInstalled) return null;
+                string folder=Path.Combine(InstallLocation.DataFolder,"Updates");
+                for(var dir=new DirectoryInfo(folder).Parent;dir!=null;dir=dir.Parent) CheckPath(dir.FullName);
+                if(Directory.Exists(folder)) CheckPath(folder);
+                using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return Path.Combine(folder,"ace-"+identity.User.Value+"-"+info.Sha256+".resume");
+            }
+            catch(Exception) { return null; }
         }
-
-        internal static byte[] DownloadWithRetry(ReleaseInfo info, CancellationToken token,
-            IProgress<int> progress, IProgress<int> retry)
+        internal static void LoadPrefix(string path,MemoryStream buffer,int max)
         {
-            // The signed file name follows a closed format and cannot specify a URL.
-            var address = new Uri(Address,info.FileName);
-            byte[] bytes = FetchWithRetry(() => Fetch(address,checked((int)info.Size),60,token,progress,true),token,retry);
-            using (var source = new MemoryStream(bytes,false)) UpdateFeed.VerifyPackage(source,info);
+            if(path==null) return;
+            try
+            {
+                if(!File.Exists(path)) return;
+                CheckPath(path);
+                using(var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+                {
+                    if(file.Length<=0 || file.Length>=max) return;
+                    CopyBounded(file,buffer,max-1,CancellationToken.None,null);
+                }
+            }
+            catch(Exception) { buffer.SetLength(0); }
+        }
+        internal static void StorePrefix(string path,MemoryStream buffer)
+        {
+            if(path==null) return;
+            string temp=null;
+            try
+            {
+                string parent=Path.GetDirectoryName(path);
+                if(!Directory.Exists(parent))
+                {
+                    if(buffer==null || buffer.Length==0) return;
+                    CheckPath(Path.GetDirectoryName(parent));
+                    Directory.CreateDirectory(parent);
+                }
+                CheckPath(parent);
+                if(File.Exists(path)) CheckPath(path);
+                if(buffer==null || buffer.Length==0)
+                {
+                    if(File.Exists(path)) File.Delete(path);
+                    return;
+                }
+                string next=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                using(var file=new FileStream(next,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    temp=next;
+                    buffer.WriteTo(file);
+                    file.Flush(true);
+                }
+                if(File.Exists(path)) File.Replace(temp,path,null);
+                else File.Move(temp,path);
+                temp=null;
+            }
+            catch(Exception) { } // A read-only cache must not stop an in-memory download.
+            finally { if(temp!=null) try { File.Delete(temp); } catch(Exception) {} }
+        }
+        internal static byte[] DownloadWithRetry(ReleaseInfo info,CancellationToken token,
+            IProgress<int> progress,IProgress<int> retry,bool mirrorOnly=false)
+        {
             token.ThrowIfCancellationRequested();
-            return bytes;
+            int max=checked((int)info.Size);
+            var backup=Mirror(info.FileName);
+            var path=ResumePath(info);
+            using(var partial=new MemoryStream())
+            {
+                LoadPrefix(path,partial,max);
+                bool pending=false;
+                try
+                {
+                    int attempt=0;
+                    var bytes=FetchWithRetry(delegate {
+                        if(partial.Length==max) return partial.ToArray();
+                        return Fetch(mirrorOnly || attempt++==1 ? backup : new Uri(Address,info.FileName),
+                            max,60,token,progress,partial);
+                    },token,retry);
+                    using(var source=new MemoryStream(bytes,false)) UpdateFeed.VerifyPackage(source,info);
+                    token.ThrowIfCancellationRequested();
+                    return bytes;
+                }
+                catch(Exception e)
+                {
+                    pending=partial.Length>0 && partial.Length<max &&
+                        (token.IsCancellationRequested || TemporaryNetworkFailure(e));
+                    throw;
+                }
+                finally { StorePrefix(path,pending ? partial : null); }
+            }
         }
 
         private static void CheckPath(string path)

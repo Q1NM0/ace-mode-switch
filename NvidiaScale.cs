@@ -77,6 +77,18 @@ namespace LocalAceSwitch
             };
             return Capture(()=>config(0,0),(expected,value)=>config(expected,value));
         }
+        // Keep the display ID captured by ForDisplay. A stale preview must
+        // not silently pick a new scaling mode or another physical output.
+        internal void VerifyBeforeApply(bool manual)
+        {
+            if(!Supported)
+            {
+                if(!manual) throw new InvalidOperationException("请先手动核对全屏缩放。");
+                return;
+            }
+            if(read()!=Original)
+                throw new InvalidOperationException("缩放已变化，请刷新后重新确认。");
+        }
         internal void Apply()
         {
             if(!Supported) return;

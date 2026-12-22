@@ -182,6 +182,40 @@ namespace LocalAceSwitch
         {
             lock(Gate) return new ScreenMode(api,monitorId,size);
         }
+        // A preview may outlive the monitor list or a driver change. Re-bind the
+        // selected instance immediately before use; do not submit even CDS_TEST.
+        internal string Preflight(bool save,NvidiaScale scale)
+        {
+            return PreflightOn(save,MonitorDevice.List,scale);
+        }
+        internal string PreflightOn(bool save,Func<MonitorItem[]> monitors,NvidiaScale scale)
+        {
+            var found=monitors().Where(m=>Same.Equals(m.Id,monitor)).ToArray();
+            if(found.Length!=1 || found[0].Problem!=0)
+                throw new InvalidOperationException("请确认所选监视器已连接并启用，刷新后重试。");
+            if(save && IsTrial)
+                throw new InvalidOperationException("临时试用无法跨重启保留。请选择系统已有的分辨率。");
+            lock(Gate)
+            {
+                if(!Read().Matches(original))
+                    throw new InvalidOperationException("分辨率或刷新率已变化，请重新选择。");
+                var available=backend.Supported(DeviceName);
+                if(!available.Any(m=>m.Matches(original)) ||
+                    (IsTrial ? !CanTry(available) || available.Any(m=>m.Resolution==DefaultSize) :
+                        !available.Any(m=>m.Matches(target))))
+                    throw new InvalidOperationException("显示器不再支持原模式或所选的 "+Description+"，请重新选择。");
+                if(save && !backend.Stored(DeviceName).Matches(original))
+                    throw new InvalidOperationException("当前分辨率或刷新率与 Windows 保存的模式不同，请先核对显示设置。");
+                if(!Read().Matches(original))
+                    throw new InvalidOperationException("屏幕配置已变化，请刷新后重试。");
+                CheckRoute();
+            }
+            string rate=target.Hz==original.Hz ? target.Hz+" Hz" : original.Hz+" Hz 将降至 "+target.Hz+" Hz";
+            if(IsTrial) rate+=" 临时试用";
+            string scaling=!scale.Supported ? "缩放需手动核对" :
+                scale.Original==1 ? "显示器全屏缩放已匹配" : "将切换到显示器全屏缩放";
+            return "预检 · 监视器正常 · "+rate+" · "+scaling;
+        }
         private static bool ValidOriginal(Mode value)
         {
             return value.X>0 && value.X<=UInt16.MaxValue && value.Y>0 && value.Y<=UInt16.MaxValue &&

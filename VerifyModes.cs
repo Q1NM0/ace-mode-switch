@@ -72,6 +72,7 @@ namespace LocalAceSwitch
                 // This overlay models no additional services. Keep its restore
                 // record isolated from an actual machine already in Daily mode.
                 values[PausePlan.Record.Id] = Setting.From(null);
+                values[Baseline.LastSwitch.Id] = Setting.From(null);
                 if (noClient) values[NativeLauncher.Id] = Setting.From(null);
                 OriginalLauncher = Read(NativeLauncher);
                 OriginalApproval = Read(VendorApproval);
@@ -114,8 +115,20 @@ namespace LocalAceSwitch
             }
 
             internal override void CheckServiceAccess(string name) { }
-            internal override string[] ComponentNames() { return new string[0]; }
-            internal override ComponentReport ObserveComponents() { return new ComponentReport.Inventory().Report(); }
+            internal bool GameRunning;
+            internal string ExtraService;
+            internal override string[] ComponentNames() { return ExtraService==null ? new string[0] : new[]{ExtraService}; }
+            internal override bool TrustedComponent(string path)
+            {
+                return (ExtraService!=null && path.EndsWith("\\"+ExtraService+".sys",StringComparison.Ordinal)) ||
+                    base.TrustedComponent(path);
+            }
+            internal override ComponentReport ObserveComponents()
+            {
+                var report=new ComponentReport.Inventory().Report();
+                if(GameRunning) { report.GameActive=true; report.CanPause=false; }
+                return report;
+            }
 
             internal override void Write(Slot slot, Setting value)
             {
@@ -459,6 +472,93 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS baseline: {0} switch(es), exact original bytes, conflict and failure rollback", targets.Length);
         }
 
+        private static void CheckSwitchUndo()
+        {
+            var store=new Overlay { IsolateLoginItems=true };
+            Build(store,Mode.Daily).Apply(()=>CheckSettled(store,Mode.Daily));
+            Engine.ApplyReadBack(store,Engine.MinimalChanges(store,true));
+            Require(Engine.UndoPreview(store).Issues.Count!=0,"New profile offered an undo");
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true);
+            var original=Baseline.CreatedLocal(store);
+            Require(original.HasValue && Baseline.LastApplied(store)==Mode.Ace,"Missing switch and baseline");
+            int writes=store.WriteCount;
+            var preview=Engine.UndoPreview(store);
+            Require(preview.Issues.Count==0 && preview.Edits.Count>0 && preview.BackupTime.HasValue &&
+                store.WriteCount==writes,"Undo preview changed settings or unexpectedly blocked: "+String.Join("/",preview.Issues));
+            var token=store.Read(Baseline.LastSwitch);
+            store.FailOnWrite(3);
+            bool failed=false;
+            try { Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true); }
+            catch(InvalidOperationException) { failed=true; }
+            Require(failed && token.Same(store.Read(Baseline.LastSwitch)) && preview.Matches(Engine.UndoPreview(store)),
+                "Failed switch displaced a previous successful point");
+            Engine.CommitUndo(store,preview);
+            CheckSettled(store,Mode.Daily);
+            Require(Baseline.CreatedLocal(store)==original && Baseline.LastApplied(store)==null &&
+                Engine.UndoPreview(store).Issues.Count>0 && store.Read(Audit).Data==null &&
+                Engine.IsMinimal(new Plan(store)),"Undo changed original backup, queued an audit or was reusable");
+            Console.WriteLine("PASS confirmed single-use switch undo preserves original profile and minimal startup");
+        }
+        private static void RefuseUndo(Overlay store,Plan earlier,string reason)
+        {
+            int writes=store.WriteCount;
+            bool blocked=false;
+            try { Engine.CommitUndo(store,earlier); }
+            catch(InvalidOperationException) { blocked=true; }
+            Require(blocked && writes==store.WriteCount,"Unsafe undo: "+reason);
+        }
+        private static void CheckUndoGuards()
+        {
+            var store=new Overlay { IsolateLoginItems=true };
+            Build(store,Mode.Daily).Apply(()=>CheckSettled(store,Mode.Daily));
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true);
+            var old=Engine.UndoPreview(store);
+            store.ExtraService="ACE-CORE10001";
+            var data=new Slot { Hive=Machine,View=Native,Path=Services+store.ExtraService,Name="ImagePath" };
+            var kind=new Slot { Hive=Machine,View=Native,Path=data.Path,Name="Type" };
+            var start=new Slot { Hive=Machine,View=Native,Path=data.Path,Name="Start" };
+            store.Write(data,Setting.From(Path.Combine(Environment.SystemDirectory,@"drivers\ACE-CORE10001.sys")));
+            store.Write(kind,Setting.From(1));
+            store.Write(start,Setting.From(3));
+            Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
+            RefuseUndo(store,old,"previous point superseded");
+            CheckAudit(store,false);
+            var preview=Engine.UndoPreview(store);
+            Require(preview.Issues.Count==0 && preview.UndoMode==Mode.Ace,"Missing ACE undo");
+            var point=store.Read(Baseline.LastSwitch);
+            var damaged=(byte[])((byte[])point.Data).Clone();
+            damaged[damaged.Length-1]^=1;
+            store.Write(Baseline.LastSwitch,Setting.From(damaged));
+            RefuseUndo(store,preview,"damaged protected point");
+            store.Write(Baseline.LastSwitch,point);
+            store.GameRunning=true;
+            RefuseUndo(store,preview,"game started after preview");
+            store.GameRunning=false;
+            store.Write(start,Setting.From(3));
+            RefuseUndo(store,preview,"component changed outside tool");
+            store.Write(start,Setting.From(4));
+            store.FailOnWrite(3);
+            bool failed=false;
+            try { Engine.CommitUndo(store,preview); }
+            catch(InvalidOperationException) { failed=true; }
+            Require(failed && store.Read(Baseline.LastSwitch).Same(point) &&
+                Engine.UndoPreview(store).Matches(preview),"Undo failure lost the recovery point");
+            CheckSettled(store,Mode.Daily);
+            Engine.CommitUndo(store,preview);
+            CheckSettled(store,Mode.Ace);
+            CheckAudit(store,true);
+            Require(store.Read(start).Same(Setting.From(3)) && store.Read(PausePlan.Record).Data==null,
+                "Machine component and original startup not restored");
+            RefuseUndo(store,preview,"consumed point");
+            // Returning to an unrecognized setup would be misleading.
+            store=new Overlay { IsolateLoginItems=true };
+            Build(store,Mode.Ace).Apply(()=>CheckSettled(store,Mode.Ace));
+            store.Write(new Slot { Hive=Machine,View=Native,Path=Services+"ACE-BOOT",Name="Start" },Setting.From(3));
+            Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
+            Require(Engine.UndoPreview(store).Issues.Count!=0 && Baseline.LastApplied(store)==Mode.Daily,
+                "Mixed origin should be unavailable while tracking the successful target");
+            Console.WriteLine("PASS undo rejects stale, occupied, changed, damaged, mixed and consumed state; failure is retryable");
+        }
         private static void CheckGameConfirmation()
         {
             // The signed launcher and installation evidence are read only. Keep
@@ -483,11 +583,20 @@ namespace LocalAceSwitch
                 },games);
             }
             catch(InvalidOperationException) { if(!fail) throw; }
-            Require(fail && !Baseline.Exists(store) && preview.Matches(Build(store,Mode.Ace)) &&
+            Require(fail && !Baseline.Exists(store) && Baseline.LastApplied(store)==null && preview.Matches(Build(store,Mode.Ace)) &&
                 store.Read(Parked).Data==null && store.Read(Managed).Data==null,"Incomplete mode and preference rollback");
             Engine.Commit(store,Mode.Ace,preview,true,null,games);
             CheckManagedLauncher(store,true);
             Require(store.Read(Audit).Data==null,"Game opt-in changed minimal startup");
+            var optedIn=Engine.UndoPreview(store);
+            Engine.CommitUndo(store,optedIn);
+            CheckSettled(store,Mode.Daily);
+            Require(store.Read(Managed).Data==null && store.Read(Parked).Data==null,"Undo did not cancel opt-in");
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true,null,games);
+            Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
+            Engine.CommitUndo(store,Engine.UndoPreview(store));
+            CheckSettled(store,Mode.Ace);
+            CheckManagedLauncher(store,true);
             Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
             games=new GameChoices(GameStartup.SwitchOptions(store));
             option=games.Items.Single(o=>o.Key==Managed.Name);
@@ -497,6 +606,11 @@ namespace LocalAceSwitch
             CheckSettled(store,Mode.Ace);
             Require(store.Read(Parked).Data==null && store.Read(Managed).Data==null && store.Read(Audit).Data==null,
                 "Opt-out failed on ACE resume");
+            Engine.CommitUndo(store,Engine.UndoPreview(store));
+            CheckSettled(store,Mode.Daily);
+            Require(store.Read(Parked).Data!=null && store.Read(Managed).Data==null && store.Read(Audit).Data==null,
+                "Undo should re-park the game with no active login launch");
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true,null,games);
             Engine.ApplyReadBack(store,Baseline.Restore(store));
             CheckSettled(store,Mode.Daily);
             Console.WriteLine("PASS ACE confirmation, combined mode+game rollback, minimal startup, opt-out and original backup");
@@ -717,6 +831,8 @@ namespace LocalAceSwitch
                 CheckPlanComparison();
                 CheckUnexpectedState();
                 CheckMinimal();
+                CheckSwitchUndo();
+                CheckUndoGuards();
                 CheckGeneralModes();
                 ChinaClient = RegisteredClient();
                 CheckIntegrityPreserved();

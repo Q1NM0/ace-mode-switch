@@ -61,6 +61,7 @@ namespace LocalAceSwitch
             if (original.CheckOnLaunch != copied.CheckOnLaunch ||
                 !original.ReadDisplayPreferences().SequenceEqual(copied.ReadDisplayPreferences()) ||
                 !(original.ReadBackup() ?? new byte[0]).SequenceEqual(copied.ReadBackup() ?? new byte[0]) ||
+                !(original.ReadSwitch() ?? new byte[0]).SequenceEqual(copied.ReadSwitch() ?? new byte[0]) ||
                 !original.ReadRecent().SequenceEqual(copied.ReadRecent()))
                 throw new IOException("数据校验失败，未切换位置。");
         }
@@ -116,6 +117,7 @@ namespace LocalAceSwitch
                                 File.Delete(Path.Combine(account, "profile.bin"));
                                 File.Delete(Path.Combine(account, "recent.bin"));
                                 File.Delete(Path.Combine(account, AccountData.StretchFile));
+                                File.Delete(Path.Combine(account, AccountData.SwitchFile));
                                 Directory.Delete(account);
                             }
                             Directory.Delete(stage);

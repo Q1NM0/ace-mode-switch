@@ -116,7 +116,7 @@ internal static class CheckInstalledUI
         Require(!String.IsNullOrWhiteSpace(((TextBlock)window.FindName("Saved")).Text),
             "Missing saved state");
     }
-    private static void CheckHomeScreen(Window window)
+    private static void CheckHomeScreen(Window window,bool minimal)
     {
         var resolution=window.FindName("HomeResolution") as TextBlock;
         var stretch=window.FindName("HomeStretch") as TextBlock;
@@ -128,6 +128,10 @@ internal static class CheckInstalledUI
         Require(ShowsText(window,"4:3 拉伸") && ShowsText(window,"运行正常") &&
             !((TextBlock)window.FindName("RunSummary")).Text.Contains("驱动"),"Technical summary on normal home");
         Require(resolution.ActualHeight<=30 && stretch.ActualHeight<=30,"Home readout wrapped unexpectedly");
+        var login=window.FindName("HomeMinimal") as TextBlock;
+        Require(login!=null && login.IsVisible && login.Text==(minimal?"已开启":"未开启") &&
+            ShowsText(window,"极简启动") && login.ActualHeight<=30,"Minimal startup should be visible on the compact home");
+        Require(((ScrollViewer)window.FindName("BodyScroll")).ScrollableHeight<=0.5,"Compact home requires scrolling");
     }
     private static void ToggleDetails(Window window, bool expand)
     {
@@ -332,6 +336,7 @@ internal static class CheckInstalledUI
         Type type = ui.GetType();
         Assembly asm = type.Assembly;
         object snapshot = Field(ui,"state");
+        Put(snapshot,"LastApplied",null);
         object plan = Field(snapshot,"Daily");
         IList edits = (IList)Field(plan,"Edits");
         edits.Clear();
@@ -542,6 +547,22 @@ internal static class CheckInstalledUI
             Pump();
             var ok=FindCommand<Button>(sheet,"确认应用并重启");
             Require(ok!=null && ok.IsEnabled==valid,"Reboot must not override the display checks");
+            if(Field(choice,"Display")!=null)
+                Require(ShowsText(sheet,"预检") && ShowsText(sheet,"缩放"),"Missing scaling preflight");
+            var approval=controls.Children.OfType<Border>().Select(x=>x.Child).OfType<StackPanel>()
+                .SelectMany(x=>x.Children.OfType<CheckBox>()).Single(x=>x.Name=="SwitchScaleApproval");
+            if(approval.IsVisible)
+            {
+                Require(!ok.IsEnabled && approval.IsChecked!=true,"Unconfirmed scaling allowed");
+                approval.IsChecked=true;
+                Require(ok.IsEnabled,"Manual confirmation did not enable apply");
+                approval.IsChecked=false;
+                Require(!ok.IsEnabled,"Unchecking scaling should lock apply again");
+                approval.IsChecked=true;
+                check.IsChecked=false;
+                check.IsChecked=true;
+                Require(approval.IsChecked!=true && !ok.IsEnabled,"Scaling approval survived re-selection");
+            }
             Capture(sheet,prefix+"-switch-linked",1);
             reboot.IsChecked=false;
             var game=controls.Children.OfType<CheckBox>().FirstOrDefault(x=>x.Name.StartsWith("SwitchGame"));
@@ -592,10 +613,11 @@ internal static class CheckInstalledUI
             Capture(view,prefix+"-signin-preview",1);
             bool pair=games.SelectedIndex>=0 && screens.SelectedIndex>=0;
             bool preview=save.IsEnabled;
-            Require(!preview || (pair && ShowsText(view,"1568") && ShowsText(view,"1080") &&
-                ShowsText(view,"Hz")),"Incomplete sign-in preview was accepted");
+            var size=view.FindName("StretchResolution") as ComboBox;
+            Require(!preview || (pair && size!=null && size.IsVisible && size.SelectedItem!=null &&
+                ShowsText(view,"监视器") && ShowsText(view,"缩放")),"Incomplete sign-in preview was accepted");
             Require(status!=null && status.IsVisible && !String.IsNullOrWhiteSpace(status.Text) &&
-                preview==(pair && status.Text.Contains("1568") && status.Text.Contains("Hz") &&
+                preview==(pair && status.Text.Contains("预检") && status.Text.Contains("Hz") &&
                 status.Text.Contains("恢复")),"Unexpected sign-in preview or missing reason");
             if(games.Items.Count==0) Require(!preview && ShowsText(view,"游戏自启"),"No eligible game guidance");
             int selected=games.SelectedIndex;
@@ -700,10 +722,58 @@ internal static class CheckInstalledUI
             Require(ShowsText(sheet,"组件识别规则") && ShowsText(sheet,"启动器适配") && ShowsText(sheet,"导入文件") &&
                 ShowsText(sheet,"更新规则"), "Missing signed rule controls");
             Require(sheet.Title.Contains("检查更新") || ShowsText(sheet,"检查更新"), "Missing update heading or action");
+            var export=FindCommand<Button>(sheet,"导出分享包");
+            Require(export!=null && export.IsVisible && export.Name=="ExportShare" &&
+                !String.IsNullOrWhiteSpace(export.ToolTip as string) && ShowsText(sheet,"断点续传"),
+                "No app-only sharing entry or download recovery notice");
+            sheet.Width=Math.Min(sheet.Width,470);
+            sheet.UpdateLayout();
+            Require(export.ActualHeight>=export.MinHeight-1 && export.ActualWidth>85 &&
+                export.TranslatePoint(new Point(export.ActualWidth,0),sheet).X<sheet.ActualWidth,
+                "Narrow update panel clips the export action");
+            Capture(sheet,prefix+(dark ? "-night-updates-narrow" : "-light-updates-narrow"),1);
             var surface = sheet.Background as SolidColorBrush;
             Require(surface != null && (surface.Color.G < 128) == dark, "Update panel theme mismatch");
         });
         Console.WriteLine("PASS offline update panel / " + (dark ? "dark" : "light"));
+    }
+    private static void PreviewChangedMode(object ui, Window main, string prefix)
+    {
+        var type=ui.GetType();
+        var asm=type.Assembly;
+        var snapshot=Field(ui,"state");
+        var plan=Field(snapshot,"Daily");
+        var edits=(IList)Field(plan,"Edits");
+        var slot=Activator.CreateInstance(asm.GetType("LocalAceSwitch.Slot",true),true);
+        var edit=Activator.CreateInstance(asm.GetType("LocalAceSwitch.Edit",true),true);
+        var from=asm.GetType("LocalAceSwitch.Setting",true).GetMethod("From",BindingFlags.Static|BindingFlags.NonPublic);
+        Put(slot,"Service","ACE-BOOT");
+        Put(slot,"Name","Start");
+        Put(edit,"Slot",slot);
+        Put(edit,"Before",from.Invoke(null,new object[]{1}));
+        Put(edit,"After",from.Invoke(null,new object[]{4}));
+        var daily=Enum.Parse(asm.GetType("LocalAceSwitch.Mode",true),"Daily");
+        Put(snapshot,"LastApplied",daily);
+        edits.Add(edit);
+        var display=type.GetMethod("Display",Private);
+        display.Invoke(ui,new[]{snapshot});
+        type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
+        Pump();
+        Require(ShowsText(main,"上次选择的日常模式") && ShowsText(main,"1 项启动设置") &&
+            !((Button)main.FindName("QuickSwitch")).IsVisible && ((Button)main.FindName("DiagnoseNow")).IsVisible,
+            "A saved configuration mismatch must be actionable on the home screen");
+        Capture(main,prefix+"-drift",1);
+        PreviewWindow((Window)type.GetMethod("ChecksWindow",Private).Invoke(ui,null),prefix+"-drift-details",delegate(Window panel) {
+            Require(ShowsText(panel,"当前设置") && ShowsText(panel,"ACE 预启动驱动") &&
+                ShowsText(panel,"随系统启动") && ShowsText(panel,"禁用"),"Incorrect comparison of the current and last mode");
+        });
+        Require(edits.Count==1 && edits[0]==edit,"Review should not apply or change anything");
+        edits.Remove(edit);
+        display.Invoke(ui,new[]{snapshot});
+        Pump();
+        Require(!ShowsText(main,"上次选择的日常模式"),"Review warning persisted after refresh");
+        Put(snapshot,"LastApplied",null);
+        Console.WriteLine("PASS last saved startup comparison, read-only details, clear on refresh");
     }
     private static System.Collections.Generic.IEnumerable<Button> VerifyActions(DependencyObject visual)
     {
@@ -810,8 +880,18 @@ internal static class CheckInstalledUI
                 Require(quick!=null && quick.IsVisible && quick.IsEnabled && !feedback.IsVisible &&
                     !((FrameworkElement)window.FindName("Modes")).IsVisible &&
                     (string)quick.Content==(daily.IsChecked==true?"切换到 ACE 模式":"切换到日常模式"),"One correct next action");
-                CheckHomeScreen(window);
+                bool minimal=(bool)Field(Field(ui,"state"),"MinimalStartup");
+                CheckHomeScreen(window,minimal);
                 Capture(window,prefix+"-home",1);
+                double width=window.Width;
+                window.Width=window.MinWidth;
+                Put(Field(ui,"state"),"MinimalStartup",!minimal);
+                type.GetMethod("PresentHome",Private).Invoke(ui,null);
+                CheckHomeScreen(window,!minimal);
+                Capture(window,prefix+"-home-narrow",1);
+                Put(Field(ui,"state"),"MinimalStartup",minimal);
+                window.Width=width;
+                type.GetMethod("PresentHome",Private).Invoke(ui,null);
                 type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{true});
                 Require(!quick.IsEnabled,"Cannot switch mode while the display dialog is open");
                 Capture(window,prefix+"-busy",1);
@@ -842,6 +922,9 @@ internal static class CheckInstalledUI
                     Require(launch!=null && launch.IsVisible==installed,"Unexpected launcher on a PC without VALORANT");
                     Require(((Button)view.FindName("StretchManual")).IsVisible,"Missing manual stretch control");
                     Require(ShowsText(view,"1568") && ShowsText(view,"覆盖"),"Missing resolution or override notice");
+                    var preflight=view.FindName("StretchPreflight") as TextBlock;
+                    Require(preflight!=null && (!preflight.IsVisible || String.IsNullOrEmpty(preflight.Text) ||
+                        (preflight.Text.Contains("预检") && preflight.Text.Contains("缩放"))),"Incomplete manual stretch preflight");
                 });
             }
             Console.WriteLine("PASS stretch view with and without the optional launcher, no device writes");
@@ -892,6 +975,7 @@ internal static class CheckInstalledUI
                 Require(ShowsText(dialog,"备份中心") && ShowsText(dialog,"原设置备份") &&
                     ShowsText(dialog,"历史备份") && ShowsText(dialog,"SHA-256"),"Backup overview incomplete");
                 Require(ShowsText(dialog,"备份登记"),"Missing registration backup button");
+                Require(ShowsText(dialog,"撤销上次切换"),"Missing last-switch undo entry");
                 if (args.Length > 2 && args[2] == "--verify-catalog")
                 {
                     var buttons = new System.Collections.Generic.List<Button>(VerifyActions(dialog));
@@ -1018,6 +1102,7 @@ internal static class CheckInstalledUI
             window.Height = 700;
             PreviewLegacy(ui,window,prefix);
             PreviewCoverage(ui,window,prefix);
+            PreviewChangedMode(ui,window,prefix);
             foreach (object plan in new[] { dailyPlan, chinaPlan })
                 plan.GetType().GetMethod("Check",Private).Invoke(plan, new object[] {false, "模拟检查失败，启动项已由其他程序占用，请核对系统设置。" });
             type.GetMethod("Display",Private).Invoke(ui,new[]{state});

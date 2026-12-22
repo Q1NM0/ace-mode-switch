@@ -41,7 +41,7 @@ namespace LocalAceSwitch
         }
         internal static string ProfileWarning { get; private set; }
 
-        private static RuleDocument Current(RuleChannel channel)
+        internal static RuleDocument Current(RuleChannel channel)
         {
             switch (channel)
             {
