@@ -693,13 +693,42 @@ namespace LocalAceSwitch
                 catch(InvalidOperationException e) { Console.WriteLine("Unavailable: "+e.Message); }
             }
         }
+        private static void Reopen()
+        {
+            var f=new Fake();
+            var before=f.Now;
+            f.Now=f.Saved=Value();
+            var device=new MonitorItem { Id=Id,Problem=22 };
+            int readScale=1;
+            Func<Display.Status> check=()=>Display.InspectRetainedOn(f,()=>new[]{device},n=>readScale,
+                Id,"link2",before,Value(),true,true,3);
+            Require(check().Label=="已保留","pinned to disabled target after restart");
+            f.Saved=before;
+            Require(check().Reason.Contains("保存"),"active and saved modes differ");
+            f.Saved=f.Now=before;
+            Require(check().Label=="待恢复","still disabled after driver reset");
+            device.Problem=0;
+            Require(check().Reason.Contains("缩放"),"original desktop alone does not prove scaling restored");
+            readScale=3;
+            Require(check().Label=="已恢复","all restored but record retained until explicit action");
+            f.Now=f.Saved=Value();
+            Require(check().Reason.Contains("已启用"),"monitor re-enabled independently");
+            device.Problem=22;
+            Require(check().Reason.Contains("缩放"),"scaling drift");
+            readScale=0;
+            Require(check().Label=="待核对","unknown scaling");
+            f.Paths=new[]{"replaced"};
+            Require(check().Label=="待核对" && check().Current.X==0,"never substitute the primary monitor");
+            Require(f.Persists==0 && f.Writes.Count==0 && f.Tests==0,"checks never write");
+            Console.WriteLine("PASS reopen retained display, desktop, stored mode, device identity and scaling without writes");
+        }
         internal static int Main(string[] args)
         {
             try
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                Reopen(); Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }

@@ -14,6 +14,15 @@ namespace LocalAceSwitch
         internal string Key, Description, Command;
         internal Plan Change;
         internal string Title { get { return Game == null ? "已移除游戏的自启项" : Game.Name; } }
+        internal string PresetId
+        {
+            get
+            {
+                if(!Available || Shared || Game==null) return null;
+                return Key==GameStartup.China ? "china" :
+                    GameStartup.IsExtra(Key) ? Key.Substring(GameStartup.Prefix.Length) : null;
+            }
+        }
         internal string VendorNotice
         {
             get

@@ -113,6 +113,62 @@ namespace LocalAceSwitch
                 return current;
             }
         }
+        internal sealed class Status
+        {
+            internal Mode Current;
+            internal string Label,Reason;
+            internal Status(Mode current,string label,string reason)
+            {
+                Current=current; Label=label; Reason=reason;
+            }
+        }
+        internal static Status InspectRetained(string id,string path,Mode before,Mode after,bool save,bool enable,int scale)
+        {
+            return InspectRetainedOn(new Windows(),MonitorDevice.List,n=>NvidiaScale.ForDisplay(n).Original,
+                id,path,before,after,save,enable,scale);
+        }
+        // A retained record is an instruction for recovery, not proof of the current mode.
+        // Read both Windows modes on the original route and never change a device on open.
+        internal static Status InspectRetainedOn(Backend api,Func<MonitorItem[]> list,Func<string,int> scaling,
+            string id,string path,Mode before,Mode after,bool save,bool enable,int scale)
+        {
+            try
+            {
+                lock(Gate)
+                {
+                    var item=list().Single(m=>Same.Equals(m.Id,id));
+                    var plan=new ScreenMode(api,id,path,before,after) { persistent=save };
+                    var modes=plan.RecoveryRead();
+                    var mode=modes.Active;
+                    if(item.Problem!=0 && item.Problem!=22)
+                        return new Status(mode,"待核对","原监视器的设备状态未知");
+                    if(!mode.Matches(modes.Stored))
+                        return new Status(mode,"待恢复","当前画面与 Windows 保存的模式不同");
+                    if(!mode.Matches(before) && !mode.Matches(after))
+                        return new Status(mode,"待核对","分辨率或刷新率已被更改，请核对后恢复");
+                    bool original=mode.Matches(before) && item.Problem==0;
+                    if(!original && !mode.Matches(after))
+                        return new Status(mode,"待恢复","画面已复原，监视器仍被禁用");
+                    if(!original && enable && item.Problem==0)
+                        return new Status(mode,"待恢复","监视器已启用，画面仍为拉伸模式");
+                    if(scale!=0)
+                    {
+                        int value=scaling(plan.DeviceName);
+                        plan.CheckRoute();
+                        if(!NvidiaScale.ValidOriginal(value))
+                            return new Status(mode,"待核对","无法读取 NVIDIA 缩放");
+                        if(value!=(original?scale:1))
+                            return new Status(mode,"待恢复","NVIDIA 缩放与预期不同");
+                    }
+                    return original ? new Status(mode,"已恢复","原设置已匹配，点恢复可复核并清除记录") :
+                        new Status(mode,"已保留","拉伸已保留");
+                }
+            }
+            catch(Exception)
+            {
+                return new Status(new Mode(),"待核对","无法核实原监视器，请检查连接或恢复显示");
+            }
+        }
         private bool CanTry(Mode[] modes)
         {
             return original.Orientation==0 && modes.Any(x=>x.X>=Width && x.Y>=Height && x.Hz==original.Hz &&

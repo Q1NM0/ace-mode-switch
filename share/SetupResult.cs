@@ -15,7 +15,7 @@ namespace LocalAceSetup
         internal static string FailureReport(int code,string log)
         {
             string input=code==0 || (code==1603 && !String.IsNullOrEmpty(log)) ? log : "Error "+code;
-            return "ACE 模式切换 4.28　安装诊断"+(code==0 ? "" : "　返回代码 "+code)+"\r\n"+Explain(input);
+            return "ACE 模式切换 4.29　安装诊断"+(code==0 ? "" : "　返回代码 "+code)+"\r\n"+Explain(input);
         }
 
         internal static void ShowFailure(string localMessage,string report)

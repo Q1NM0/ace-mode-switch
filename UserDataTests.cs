@@ -141,6 +141,25 @@ namespace LocalAceSwitch
             data.WriteStretch(Game,Screen,"1024x768");
             Check(helper.Resolution(Screen)=="1024x768" && helper.Resolution(alternate)=="1280x960",
                 "Changing one screen altered another");
+            var before=data.ReadDisplayPreferences();
+            var firstGame=new GamePreset("china",Screen,"1440x1080",true,true);
+            Denied(()=>helper.SavePreset(before,firstGame));
+            data.SavePreset(before,firstGame);
+            Check(helper.ReadStretch().SequenceEqual(new[]{"switch",Screen}) &&
+                helper.Resolution(Screen)=="1440x1080","Active and game-specific preferences diverged");
+            var other=new GamePreset(Game,Screen,"1568x1080",false,false);
+            Blocked(()=>data.SavePreset(before,other),"Stale game saved after changing the selection");
+            data.SavePreset(data.ReadDisplayPreferences(),other);
+            Check(helper.ReadStretch().Length==0,"Second game kept the first game's stretch");
+            data.SavePreset(data.ReadDisplayPreferences(),new GamePreset("china",alternate,"1280x960",true,false));
+            data.WriteStretch(Game,Screen,"1024x768");
+            var prefs=helper.ReadDisplayPreferences();
+            Check(prefs.Presets.Length==3 && prefs.Presets[0].Monitor==alternate &&
+                prefs.Presets[1].Equals(other) && prefs.Presets[2].Equals(firstGame) &&
+                helper.Resolution(Screen)=="1024x768","Games, screens or manual preferences interfered");
+            Blocked(()=>data.SavePreset(prefs,new GamePreset("switch",Screen,"1568x1080",true,true)),"Invalid game saved");
+            Blocked(()=>data.SavePreset(prefs,new GamePreset(Game,Screen,"99999x1",true,true)),"Invalid dimensions saved");
+            Check(data.ReadDisplayPreferences().SequenceEqual(prefs),"Rejected preset mutated account");
             valid=File.ReadAllBytes(path);
             foreach (var damaged in new[] { new byte[0], new byte[]{0,1,2}, new byte[4097], profile, recent,
                 StretchBytes(sid,2,Game,Screen,false), StretchBytes(sid,1,"bad",Screen,false),
@@ -162,6 +181,7 @@ namespace LocalAceSwitch
             Check(copy.ReadStretch().Length==0,"Enabled auto-start from stale location before migration");
             copy.Migrate();
             Check(copy.ReadStretch().SequenceEqual(new[]{Game,Screen}), "Location migration dropped preference");
+            Check(copy.ReadDisplayPreferences().SequenceEqual(prefs),"Migration dropped game presets");
             Check(copy.ReadSwitch().SequenceEqual(original),"Location migration dropped the undo point");
             Denied(()=>helper.WriteSwitch(null));
             copy.WriteSwitch(null);

@@ -1,16 +1,98 @@
 using System;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
 
 internal static class SetupPackage
 {
+    // Read the shell link as a document. Never resolve, follow, or execute the target.
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        [PreserveSig] int GetPath([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,int length,IntPtr findData,uint flags);
+        void GetIDList();
+        void SetIDList();
+        void GetDescription();
+        void SetDescription();
+        void GetWorkingDirectory();
+        void SetWorkingDirectory();
+        [PreserveSig] int GetArguments([Out,MarshalAs(UnmanagedType.LPWStr)] StringBuilder arguments,int length);
+    }
+
+    private static bool MatchesLink(string filename,string expected,string arguments)
+    {
+        object shell=null;
+        try
+        {
+            using (var file=File.Open(filename,FileMode.Open,FileAccess.Read,FileShare.Read))
+            {
+                if (file.Length<76 || file.Length>1024*1024) return false;
+                shell=Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"),true));
+                ((System.Runtime.InteropServices.ComTypes.IPersistFile)shell).Load(filename,0);
+                var link=(IShellLinkW)shell;
+                var path=new StringBuilder(1024);
+                var args=new StringBuilder(1024);
+                const uint rawPath=4;
+                return link.GetPath(path,path.Capacity,IntPtr.Zero,rawPath)==0 &&
+                    String.Equals(path.ToString(),expected,StringComparison.OrdinalIgnoreCase) &&
+                    link.GetArguments(args,args.Capacity)==0 && args.ToString()==arguments;
+            }
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+        catch (COMException) { return false; }
+        finally { if (shell!=null) Marshal.FinalReleaseComObject(shell); }
+    }
+
+    private static bool MatchesBinary(string filename,string digest)
+    {
+        try
+        {
+            using (var input=File.Open(filename,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using (var sha=SHA256.Create())
+                return input.Length<=32*1024*1024 &&
+                    String.Equals(BitConverter.ToString(sha.ComputeHash(input)).Replace("-",""),digest,StringComparison.Ordinal);
+        }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
+    private static void CheckFile(string filename)
+    {
+        try
+        {
+            if ((File.GetAttributes(filename) & (FileAttributes.Directory | FileAttributes.ReparsePoint))!=0)
+                throw new IOException("安装文件不是普通文件。");
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+    }
+
+    internal static string Inspect(string program,string mainDigest,string helperDigest,string menu,string restore,string desktop)
+    {
+        string main=Path.Combine(program,"AceModeSwitch.exe"), helper=Path.Combine(program,"ModeLogin.exe");
+        foreach (var path in new [] { main,helper,menu,restore,desktop })
+            if (path!=null) CheckFile(path);
+        var issues=new System.Collections.Generic.List<string>();
+        if (!MatchesBinary(main,mainDigest)) issues.Add("主程序");
+        if (!MatchesBinary(helper,helperDigest)) issues.Add("登录助手");
+        if (!MatchesLink(menu,main,"")) issues.Add("开始菜单快捷方式");
+        if (!MatchesLink(restore,main,"--restore-display")) issues.Add("恢复显示设置快捷方式");
+        if (desktop!=null && !MatchesLink(desktop,main,"")) issues.Add("桌面快捷方式");
+        return String.Join("、",issues);
+    }
+
     internal sealed class StagingSpaceException : IOException { }
 
-    internal static string Command(string path, string log)
+    internal static string Command(string path, string log, bool repair=false)
     {
-        return "/i \"" + path + "\" /norestart /Liweamo! \"" + log + "\"";
+        // The MSI maintenance action reuses both registered folders and the desktop choice.
+        // v = use the verified source package, a = replace files, s = refresh shortcuts and icons.
+        string options=repair ? " /qb REINSTALL=ALL REINSTALLMODE=vas MSIRESTARTMANAGERCONTROL=Disable" : "";
+        return "/i \"" + path + "\" /norestart /Liweamo! \"" + log + "\"" + options;
     }
 
     private static DirectorySecurity PrivateDirectory()

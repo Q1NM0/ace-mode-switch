@@ -72,6 +72,31 @@ namespace LocalAceSwitch
         }
     }
 
+    // Presets contain opaque catalog IDs and display preferences only. Each
+    // selection is a proposal for review, never a command for the login helper.
+    internal struct GamePreset
+    {
+        internal readonly string Game,Monitor,Size;
+        internal readonly bool Stretch,Start;
+        internal GamePreset(string game,string monitor,string size,bool stretch,bool start)
+        {
+            Game=game; Monitor=monitor; Size=size; Stretch=stretch; Start=start;
+        }
+        internal bool Matches(string game,string monitor)
+        {
+            return Game==game && String.Equals(Monitor,monitor,StringComparison.OrdinalIgnoreCase);
+        }
+    }
+    internal sealed class DisplayPreferences
+    {
+        internal string[] Devices=new string[0];
+        internal GamePreset[] Presets=new GamePreset[0];
+        internal bool SequenceEqual(DisplayPreferences other)
+        {
+            return Devices.SequenceEqual(other.Devices) && Presets.SequenceEqual(other.Presets);
+        }
+    }
+
     // The installed data root and account directory are writable only by administrators.
     // Only recent.bin accepts writes from a non-elevated sign-in helper for this SID.
     internal sealed class AccountData
@@ -297,13 +322,22 @@ namespace LocalAceSwitch
                 { result.Add(old[i]); result.Add(old[i+1]); }
             return result.Count==2 ? pair : result.ToArray();
         }
-        private string[] LoadStretch(string folder)
+        // Version 3 appends the most recent 64 game/device pairs. Keep them
+        // together with the active display link for atomic commit and migration.
+        private static void CheckPreset(GamePreset preset)
         {
-            if (folder == null || !HasStretch(folder)) return new string[0];
-            using (var reader = Open(Path.Combine(folder, StretchFile), stretchPurpose, 8192))
+            ValidateStretch(preset.Game,preset.Monitor);
+            if(preset.Game=="switch") throw new InvalidDataException("游戏配置标识无效。");
+            ValidateSize(preset.Monitor,preset.Size);
+        }
+        private DisplayPreferences LoadStretch(string folder)
+        {
+            var result=new DisplayPreferences();
+            if (folder == null || !HasStretch(folder)) return result;
+            using (var reader = Open(Path.Combine(folder, StretchFile), stretchPurpose, 32768))
             {
                 int version=reader.ReadByte();
-                if (version!=1 && version!=2) throw new InvalidDataException("拉伸联动配置版本不受支持。");
+                if (version!=1 && version!=2 && version!=3) throw new InvalidDataException("拉伸联动配置版本不受支持。");
                 string game = reader.ReadString(), monitor = reader.ReadString();
                 if(version==1 || game!="" || monitor!="") ValidateStretch(game,monitor);
                 int count=version==1 ? 0 : reader.ReadByte();
@@ -320,13 +354,34 @@ namespace LocalAceSwitch
                         if(String.Equals(data[i],data[j],StringComparison.OrdinalIgnoreCase))
                             throw new InvalidDataException("拉伸配置存在重复的监视器。");
                 }
+                if(version==3)
+                {
+                    int number=reader.ReadByte();
+                    if(number<1 || number>64) throw new InvalidDataException("游戏配置数量异常。");
+                    var presets=new GamePreset[number];
+                    for(int i=0;i<number;i++)
+                    {
+                        int flags=reader.ReadByte();
+                        var preset=new GamePreset(reader.ReadString(),reader.ReadString(),reader.ReadString(),
+                            (flags&1)!=0,(flags&2)!=0);
+                        CheckPreset(preset);
+                        if(flags>3 || presets.Take(i).Any(p=>p.Matches(preset.Game,preset.Monitor)))
+                            throw new InvalidDataException("游戏配置重复或无效。");
+                        presets[i]=preset;
+                    }
+                    result.Presets=presets;
+                }
                 if (reader.BaseStream.Position != reader.BaseStream.Length)
                     throw new InvalidDataException("拉伸联动配置格式异常。");
-                return data;
+                if(count!=0 || game!="") result.Devices=data;
+                return result;
             }
         }
-        private void SaveStretch(string folder, string[] pair)
+        private void SaveStretch(string folder, DisplayPreferences preferences)
         {
+            var pair=preferences.Devices;
+            bool hasPresets=preferences.Presets.Length!=0;
+            if(hasPresets && pair.Length==0) pair=new[]{"",""};
             bool exists = HasStretch(folder);
             if (!exists && pair.Length == 0) return;
             if (!mayWriteStretch()) throw new UnauthorizedAccessException("请在主程序中修改拉伸联动。");
@@ -335,17 +390,28 @@ namespace LocalAceSwitch
                 File.Delete(Path.Combine(folder, StretchFile));
                 return;
             }
-            if(pair.Length==2 || pair[0]!="" || pair[1]!="") ValidateStretch(pair[0], pair[1]);
+            if(pair[0]!="" || pair[1]!="") ValidateStretch(pair[0], pair[1]);
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream, Utf8))
             {
-                writer.Write((byte)(pair.Length==2 ? 1 : 2));
+                writer.Write((byte)(hasPresets ? 3 : pair.Length==2 ? 1 : 2));
                 writer.Write(pair[0]);
                 writer.Write(pair[1]);
-                if(pair.Length>2)
+                if(pair.Length>2 || hasPresets)
                 {
                     writer.Write((byte)((pair.Length-2)/2));
                     for(int i=2;i<pair.Length;i++) writer.Write(pair[i]);
+                }
+                if(hasPresets)
+                {
+                    writer.Write((byte)preferences.Presets.Length);
+                    foreach(var p in preferences.Presets)
+                    {
+                        writer.Write((byte)((p.Stretch ? 1 : 0) | (p.Start ? 2 : 0)));
+                        writer.Write(p.Game);
+                        writer.Write(p.Monitor);
+                        writer.Write(p.Size);
+                    }
                 }
                 writer.Flush();
                 Publish(folder, StretchFile, ProtectedData.Protect(stream.ToArray(), stretchPurpose,
@@ -355,15 +421,15 @@ namespace LocalAceSwitch
         internal string[] ReadStretch()
         {
             // A helper must never re-enable an old choice from a previous path.
-            return ActivePair(ReadDisplayPreferences());
+            return ActivePair(ReadDisplayPreferences().Devices);
         }
-        internal string[] ReadDisplayPreferences()
+        internal DisplayPreferences ReadDisplayPreferences()
         {
             lock (ProfileGate) return LoadStretch(FindFolder(root));
         }
         internal string Resolution(string monitor)
         {
-            var data=ReadDisplayPreferences();
+            var data=ReadDisplayPreferences().Devices;
             for(int i=2;i<data.Length;i+=2)
                 if(String.Equals(data[i],monitor,StringComparison.OrdinalIgnoreCase)) return data[i+1];
             return "1568x1080";
@@ -377,8 +443,12 @@ namespace LocalAceSwitch
                 if(folder==null) throw new IOException("请先打开主程序迁移账户数据。");
                 CheckPath(Path.Combine(folder, Profile), false);
                 var old=LoadStretch(folder);
-                var next=WithSize(ActivePair(old),old,monitor,size);
-                if(!old.SequenceEqual(next)) SaveStretch(folder,next);
+                var next=WithSize(ActivePair(old.Devices),old.Devices,monitor,size);
+                if(!old.Devices.SequenceEqual(next))
+                {
+                    old.Devices=next;
+                    SaveStretch(folder,old);
+                }
             }
         }
         internal void WriteStretch(string gameId, string monitorId,string size=null)
@@ -389,13 +459,33 @@ namespace LocalAceSwitch
                 if (folder == null) throw new IOException("请先打开主程序迁移账户数据。");
                 CheckPath(Path.Combine(folder, Profile), false);
                 bool clear=gameId==null && monitorId==null;
-                var old=new string[0];
+                var old=new DisplayPreferences();
                 try { old=LoadStretch(folder); }
                 catch(CryptographicException) { if(!clear) throw; }
                 catch(InvalidDataException) { if(!clear) throw; }
                 catch(EndOfStreamException) { if(!clear) throw; }
                 if(!clear) ValidateStretch(gameId,monitorId);
-                SaveStretch(folder,WithSize(clear ? new string[0] : new[]{ gameId,monitorId },old,monitorId,size));
+                old.Devices=WithSize(clear ? new string[0] : new[]{ gameId,monitorId },old.Devices,monitorId,size);
+                SaveStretch(folder,old);
+            }
+        }
+        internal void SavePreset(DisplayPreferences expected,GamePreset preset)
+        {
+            lock(ProfileGate)
+            {
+                if(!mayWriteStretch()) throw new UnauthorizedAccessException("请在主程序中修改游戏配置。");
+                CheckPreset(preset);
+                var folder=FindFolder(root);
+                if(folder==null) throw new IOException("请先打开主程序迁移账户数据。");
+                CheckPath(Path.Combine(folder,Profile),false);
+                var state=LoadStretch(folder);
+                if(!state.SequenceEqual(expected)) throw new IOException("游戏配置已变化，请重新确认。");
+                var active=ActivePair(state.Devices);
+                if(preset.Stretch) active=new[]{"switch",preset.Monitor};
+                else if(active.Length==2 && active[0]=="switch") active=new string[0];
+                state.Devices=WithSize(active,state.Devices,preset.Monitor,preset.Stretch?preset.Size:null);
+                state.Presets=new[]{preset}.Concat(state.Presets.Where(p=>!p.Matches(preset.Game,preset.Monitor))).Take(64).ToArray();
+                if(!state.SequenceEqual(expected)) SaveStretch(folder,state);
             }
         }
         private static string[] Filter(string[] rows)

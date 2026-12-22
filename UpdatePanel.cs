@@ -162,15 +162,26 @@ namespace LocalAceSwitch
             var export=Command("导出分享包",delegate {});
             export.Name="ExportShare";
             export.ToolTip="下载最新版 EXE、三份规则和安装说明，不含本机配置。";
-            export.Margin=new Thickness(8,0,0,0);
-            DockPanel.SetDock(export,Dock.Right);
-            checkRow.Children.Insert(0,export);
-            checkRow.LastChildFill=true;
+            var packageRow=new WrapPanel();
+            export.Margin=new Thickness(0,0,8,0);
+            packageRow.Children.Add(export);
+            packageRow.Children.Add(ShareImport(panel));
+            if(panel.Width>=488)
+            {
+                DockPanel.SetDock(packageRow,Dock.Right);
+                packageRow.Margin=new Thickness(8,0,0,0);
+                checkRow.Children.Insert(0,packageRow);
+            }
+            else
+            {
+                packageRow.Margin=new Thickness(0,8,0,0);
+                content.Children.Insert(4,packageRow);
+            }
             checkedAt.TextWrapping=TextWrapping.Wrap;
             var exportInfo=Line("",Muted);
             exportInfo.Visibility=Visibility.Collapsed;
             exportInfo.Margin=new Thickness(0,5,0,0);
-            content.Children.Insert(4,exportInfo);
+            content.Children.Insert(panel.Width>=488 ? 4 : 5,exportInfo);
             var buttons = (StackPanel)((DockPanel)panel.Content).Children[1];
             var share = Command("复制下载页",delegate {},false);
             share.ToolTip = "复制固定网址，方便发给朋友";

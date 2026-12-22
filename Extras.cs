@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{4C34EB84-0ADC-41DF-82C8-1C87D7B6BEB7}";
+        private const string ProductId = "{A8C80F85-6442-4B59-B1D8-396AA663D2AC}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -196,6 +196,93 @@ namespace LocalAceSwitch
                 rows.Children.Insert(0,clear);
             }
             panel.ShowDialog();
+        }
+        // A single-game preset proposes one login choice and its remembered
+        // display options. Custom keeps the original multi-game editor available.
+        private bool OfferGamePreset(StackPanel rows,GameChoices games,SwitchStretch stretch)
+        {
+            if(games==null || stretch==null) return false;
+            var options=games.Items.Where(o=>o.PresetId!=null).ToArray();
+            if(options.Length==0) return false;
+            var selected=options.Where(o=>o.ManagedOn).ToArray();
+            var initial=selected.Length==1 ? selected[0] : null;
+            if(selected.Length==0)
+            {
+                var last=stretch.Preferences.Presets.FirstOrDefault();
+                initial=options.FirstOrDefault(o=>o.PresetId==last.Game && !last.Start);
+                if(initial==null && options.Length==1) initial=options[0];
+            }
+            var body=new StackPanel();
+            var header=new DockPanel { LastChildFill=true };
+            var caption=Line("游戏配置",Ink,true);
+            caption.VerticalAlignment=VerticalAlignment.Center;
+            caption.Margin=new Thickness(0,0,14,0);
+            header.Children.Add(caption);
+            var picker=new ComboBox { Name="SwitchProfile", MinHeight=34, MaxDropDownHeight=260,
+                ToolTip="选择单款游戏，或选「自定义」保留多选。确认应用后才保存。" };
+            StyleDisplayPickers(picker);
+            System.Windows.Automation.AutomationProperties.SetName(picker,"游戏配置");
+            picker.Items.Add(new ComboBoxItem { Content="自定义 · 多选或不启动" });
+            foreach(var option in options)
+                picker.Items.Add(new ComboBoxItem { Content=option.Title, Tag=option, ToolTip=option.Title });
+            picker.SelectedIndex=Array.IndexOf(options,initial)+1;
+            var start=new CheckBox { Name="SwitchGameSelected",Content="登录后启动", Foreground=Ink,
+                VerticalAlignment=VerticalAlignment.Center, VerticalContentAlignment=VerticalAlignment.Center,
+                Margin=new Thickness(12,0,0,0) };
+            DockPanel.SetDock(start,Dock.Right);
+            header.Children.Add(start);
+            header.Children.Add(picker);
+            body.Children.Add(header);
+            var manual=new StackPanel();
+            body.Children.Add(manual);
+            var info=Line("",Muted);
+            info.Margin=new Thickness(0,6,0,0);
+            body.Children.Add(info);
+            var native=new StackPanel();
+            body.Children.Add(native);
+            rows.Children.Insert(0,body);
+
+            StartupOption active=null;
+            Action chooseStartup=delegate {
+                if(active==null) return;
+                stretch.Start=start.IsChecked==true;
+                foreach(var item in options) games.Select(item,item==active && stretch.Start);
+                var removed=selected.Where(o=>o!=active).Select(o=>o.Title).ToArray();
+                info.Text=removed.Length==0 ? "确认后记住此游戏的自启与拉伸选择。" :
+                    "同时取消本工具的其他自启选择　"+String.Join("、",removed);
+                info.Foreground=removed.Length==0 ? Muted : Alert;
+                native.Children.Clear();
+                foreach(var item in games.Items.Where(o=>o.VendorCount!=0))
+                    Note(native,item.Title+" · "+(item.ManagedOn && options.Contains(item) &&
+                        (item!=active || !stretch.Start) && item.VendorCount==1 ?
+                        "启动器自身的自启会保留。" : item.VendorNotice),true);
+            };
+            Action<bool> chooseGame=delegate(bool first) {
+                active=picker.SelectedItem==null ? null : ((ComboBoxItem)picker.SelectedItem).Tag as StartupOption;
+                stretch.Game=active==null ? null : active.PresetId;
+                manual.Children.Clear();
+                native.Children.Clear();
+                start.Visibility=info.Visibility=active==null ? Visibility.Collapsed : Visibility.Visible;
+                var preset=stretch.Last(stretch.Game);
+                if(active==null)
+                {
+                    foreach(var item in options) games.Select(item,item.ManagedOn);
+                    OfferGames(manual,games,Mode.Ace);
+                }
+                else
+                {
+                    // Opening the dialog always respects actual startup settings.
+                    // Only a deliberate profile selection can recall a previous one.
+                    start.IsChecked=first ? active.ManagedOn : preset.Game!=null ? preset.Start : active.ManagedOn;
+                    chooseStartup();
+                }
+                if(!first) stretch.SelectPreset(preset);
+            };
+            chooseGame(true);
+            picker.SelectionChanged+=delegate { chooseGame(false); };
+            start.Checked+=delegate { chooseStartup(); };
+            start.Unchecked+=delegate { chooseStartup(); };
+            return true;
         }
         private void OfferGames(StackPanel rows,GameChoices games,Mode target)
         {
@@ -611,7 +698,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.28　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.29　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };

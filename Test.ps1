@@ -15,9 +15,9 @@ try {
         'NvidiaTrialTests','NvidiaScaleTests','ScreenModeTests',
         'DisplayLaunchTests','DesktopGameTests','MonitorDeviceTests',
         'SetupResultTests','UpdateTests','RuleTests','BackupCatalogTests','SingleInstanceTests',
-        'PauseTests','LoginPathTests','ComponentReportTests','ExitAssistTests','ExitWindowsTests','LauncherTrayTests','WeGameTests','DiagnosticsTests','RecoveryTests')
+        'TrayFlowTests','PauseTests','LoginPathTests','ComponentReportTests','ExitAssistTests','ExitWindowsTests','LauncherTrayTests','WeGameTests','DiagnosticsTests','RecoveryTests')
     foreach ($check in $checks) {
-        & ".\$check.exe"
+        if ($check -eq 'TrayFlowTests') { & .\TrayFlowTests.exe .\AceModeSwitch.exe } else { & ".\$check.exe" }
         if ($LASTEXITCODE -ne 0) { throw "$check failed ($LASTEXITCODE)" }
     }
     & .\GameListTests.exe .\AceModeSwitch.exe

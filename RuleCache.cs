@@ -172,18 +172,23 @@ namespace LocalAceSwitch
                 Reload();
             }
         }
+        internal void CheckVersion(RuleDocument doc)
+        {
+            if (doc.Revision<Highest) throw new InvalidDataException("规则版本倒退，已保留本机版本。");
+            if (pinDigest && doc.Revision==Highest && Current==null &&
+                (doc.Revision!=floorRevision || doc.Digest!=floorDigest))
+                throw new InvalidDataException("启动器规则与原记录不符，请使用原签名文件或更新版本。");
+            if (Current!=null && doc.Revision==Current.Revision && doc.Digest!=Current.Digest)
+                throw new InvalidDataException("同一规则版本内容不一致，已保留原文件。");
+        }
         internal RuleDocument Save(byte[] bytes,CancellationToken cancel)
         {
             cancel.ThrowIfCancellationRequested();
             var doc=Verify(bytes);
             Reload();
-            if (doc.Revision<Highest) throw new InvalidDataException("规则版本倒退，已保留本机版本。");
-            if (pinDigest && doc.Revision==Highest && Current==null &&
-                (doc.Revision!=floorRevision || doc.Digest!=floorDigest))
-                throw new InvalidDataException("启动器规则与原记录不符，请使用原签名文件或更新版本。");
+            CheckVersion(doc);
             if (Current!=null && doc.Revision==Current.Revision)
             {
-                if (doc.Digest!=Current.Digest) throw new InvalidDataException("同一规则版本内容不一致，已保留原文件。");
                 RememberDigest(doc.Revision,doc.Digest);
                 return Current;
             }

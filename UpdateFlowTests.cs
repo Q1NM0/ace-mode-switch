@@ -128,6 +128,8 @@ internal static class UpdateFlowTests
         {
             ShowHidden(panel);
             var sync=FindAction(panel,"SyncRules");
+            Require(FindAction(panel,"ImportShare")!=null && FindAction(panel,"ImportShare").IsEnabled,
+                "Missing ZIP import on installed client");
             Require(sync!=null && sync.IsEnabled && FindAction(panel,"ImportRules").IsEnabled &&
                 (string)sync.Content=="更新规则","Wrong or disabled rule controls");
             sync.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -185,6 +187,9 @@ internal static class UpdateFlowTests
             ShowHidden(panel);
             var action = panel.Tag as Button;
             var export=FindAction(panel,"ExportShare");
+            var import=FindAction(panel,"ImportShare");
+            Require(import!=null && import.IsVisible && (string)import.Content=="导入离线包",
+                "Offline ZIP import not available");
             Require(export!=null && export.IsVisible && export.IsEnabled && (string)export.Content=="导出分享包",
                 "Sharing action not available");
             // Check the app version once. Never retry or click a package download.
@@ -197,7 +202,7 @@ internal static class UpdateFlowTests
                 "Timed out waiting for the HTTPS manifest check.",50000);
             Capture(panel,prefix + "-live.png");
             string text = String.Join(" | ",VisibleText(panel));
-            Require(text.Contains("当前版本　v4.28.0") && text.Contains("已是最新版本") && text.Contains("版本签名已验证") &&
+            Require(text.Contains("当前版本　v4.29.0") && text.Contains("已是最新版本") && text.Contains("版本签名已验证") &&
                 (action.Content as string) == "重新检查", "Unexpected live result: " + text);
             Console.WriteLine("PASS HTTPS manifest, signature and up-to-date view / " + address);
         }
@@ -212,7 +217,7 @@ internal static class UpdateFlowTests
             new[] { typeof(Version),typeof(string),typeof(long),typeof(string),typeof(string) },null);
         const string note = "模拟版本，仅用于界面测试。";
         object info = ctor.Invoke(new object[] {
-            new Version(4,29,0),"ACE-Mode-Switch-4.29.0-x64.msi",131072L,new string('0',64),note
+            new Version(4,30,0),"ACE-Mode-Switch-4.30.0-x64.msi",131072L,new string('0',64),note
         });
         type.GetMethod("ShowUpdateIndicator",Private).Invoke(ui,new[] { info });
         var indicator = (Button)main.FindName("Updates");
@@ -224,10 +229,10 @@ internal static class UpdateFlowTests
             Capture(panel,prefix + "-simulated.png");
             string text = String.Join(" | ",VisibleText(panel));
             var download = panel.Tag as Button;
-            Require(text.Contains("发现新版 v4.29.0") && text.Contains(note) && download != null &&
+            Require(text.Contains("发现新版 v4.30.0") && text.Contains(note) && download != null &&
                 download.IsVisible && download.IsEnabled && (download.Content as string) == "下载更新",
                 "Unexpected simulated view: " + text);
-            Console.WriteLine("PASS simulated 4.29.0 indicator and download button, no package requested");
+            Console.WriteLine("PASS simulated 4.30.0 indicator and download button, no package requested");
         }
         finally { panel.Close(); }
     }
@@ -242,7 +247,7 @@ internal static class UpdateFlowTests
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
             var assembly = Assembly.LoadFile(Path.GetFullPath(args[0]));
-            Require(assembly.GetName().Version == new Version(4,28,0,0),"Expected the 4.28 client.");
+            Require(assembly.GetName().Version == new Version(4,29,0,0),"Expected the 4.29 client.");
             var type = assembly.GetType("LocalAceSwitch.ModeWindow",true);
             // Deliberately skip the production entry point, tray and background update checker.
             var ui = Activator.CreateInstance(type,true);

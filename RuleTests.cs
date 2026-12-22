@@ -1,6 +1,7 @@
 using System;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
@@ -409,6 +410,71 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS signed profiles, channel isolation, cancellation, conflicts, withdrawal, repair and migration");
         }
 
+        private static void WriteZip(string path,string[] names,byte[][] values)
+        {
+            using(var file=File.Create(path))
+            using(var zip=new ZipArchive(file,ZipArchiveMode.Create,false,Encoding.UTF8))
+            {
+                for(int i=0;i<names.Length;i++)
+                    using(var output=zip.CreateEntry(names[i]).Open())
+                        output.Write(values[i],0,values[i].Length);
+            }
+        }
+
+        private static void Offline(RSACryptoServiceProvider rsa,string key,string folder)
+        {
+            var path=Path.Combine(folder,"setup.zip");
+            var names=new[]{"ACE-Mode-Switch-4.28-x64.exe","先读我 - 安装和升级.txt","rules.txt","launchers.txt","profiles.txt"};
+            var docs=new[]{new byte[]{1},new byte[]{2},Sign(rsa,Header+"11\n"+Rows),
+                Sign(rsa,LauncherHeader+"12\n"+Client),Sign(rsa,ProfileHeader+"13\n"+Profile)};
+            var active=new RuleDocument[3];
+            Func<RuleBundle.Result[]> import=()=>RuleBundle.Read(path,key,CancellationToken.None)
+                .Import(folder,key,c=>active[(int)c],(c,d)=>active[(int)c]=d,CancellationToken.None);
+            WriteZip(path,names,docs);
+            var results=import();
+            Check(results.Length==3 && results.All(x=>x==RuleBundle.Result.Imported) &&
+                active.Select(x=>x.Revision).SequenceEqual(new[]{11,12,13}),"First offline import");
+            Check(!File.Exists(Path.Combine(folder,names[0])) && !File.Exists(Path.Combine(folder,names[1])),
+                "Unrelated ZIP files extracted");
+            names[0]="ACE-Mode-Switch-4.29.0-x64.exe";
+            names[1]="先读我.txt";
+            WriteZip(path,names,docs);
+            Check(import().All(x=>x==RuleBundle.Result.Identical),"Repeated offline import");
+            var cancelled=new CancellationToken(true);
+            Reject<OperationCanceledException>(()=>RuleBundle.Read(path,key,cancelled),"cancelled archive");
+            var profile=docs[4];
+            docs[2]=Sign(rsa,Header+"12\n"+Rows);
+            foreach(var bad in new[]{new byte[RuleDocument.Limit+1],docs[3],profile.Take(profile.Length-2).ToArray(),
+                Sign(rsa,ProfileHeader+"13\nnone\n")})
+            {
+                docs[4]=bad;
+                WriteZip(path,names,docs);
+                Reject<InvalidDataException>(()=>import(),"invalid, swapped or conflicting profile");
+            }
+            docs[4]=profile;
+            foreach(var bad in new[]{"rules.txt","../profiles.txt", @"dir\profiles.txt","profile.txt","PROFILES.TXT"})
+            {
+                names[4]=bad;
+                WriteZip(path,names,docs);
+                Reject<InvalidDataException>(()=>import(),"wrong ZIP entry "+bad);
+            }
+            names[4]="profiles.txt";
+            WriteZip(path,names.Take(4).ToArray(),docs);
+            Reject<InvalidDataException>(()=>import(),"missing rules");
+            using(var file=File.Create(path)) file.SetLength(34*1024*1024);
+            Reject<InvalidDataException>(()=>import(),"oversized archive");
+            Check(new RuleCache(folder,key).Current.Revision==11 && active[0].Revision==11,
+                "Rejected ZIP partially applied");
+            docs[3]=Sign(rsa,LauncherHeader+"11\n"+Client);
+            WriteZip(path,names,docs);
+            results=import();
+            Check(results.SequenceEqual(new[]{RuleBundle.Result.Imported,RuleBundle.Result.Older,RuleBundle.Result.Identical}) &&
+                active.Select(x=>x.Revision).SequenceEqual(new[]{12,12,13}) &&
+                new RuleCache(folder,key,RuleChannel.Launchers).Current.Revision==12,
+                "Mixed ZIP revisions incorrectly handled");
+            Console.WriteLine("PASS both ZIP layouts, signed activation, no extraction, conflicts, invalid archives and older channels");
+        }
+
         private static void ValidateFolder(string folder)
         {
             Check(Path.GetFullPath(folder)==folder && new DriveInfo(Path.GetPathRoot(folder)).DriveType==DriveType.Fixed,
@@ -435,6 +501,7 @@ namespace LocalAceSwitch
                     Cache(rsa,key,folder);
                     LauncherChannel(rsa,key,folder);
                     ProfileChannel(rsa,key,folder);
+                    Offline(rsa,key,folder);
                 }
             }
             finally

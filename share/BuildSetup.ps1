@@ -18,8 +18,11 @@ if ($package.Extension -ine '.msi' -or $package.Name -like 'TEST-ONLY-*' -or
 if (Test-Path -LiteralPath $destination) { throw '已存在此安装程序，请先核对版本，不要重写已发布的文件。' }
 $signed = $PSBoundParameters.ContainsKey('WindowsThumbprint')
 $source = if ($signed) { $package.DirectoryName } else { $root }
-$lock = [IO.File]::Open($package.FullName,'Open','Read','Read')
+$locks = @()
 try {
+    foreach ($file in ($package.FullName,(Join-Path $source 'AceModeSwitch.exe'),(Join-Path $source 'ModeLogin.exe'))) {
+        $locks += [IO.File]::Open($file,'Open','Read','Read')
+    }
     if ($signed) {
         . (Join-Path $PSScriptRoot 'WindowsSigning.ps1')
         $tool = Get-AceSignTool
@@ -35,6 +38,22 @@ try {
     if ($identity.Version -cnotmatch '^\d+\.\d+\.\d+$' -or $identity.ProductCode -cnotmatch '^\{[0-9A-F-]{36}\}$') {
         throw '安装包标识或版本无效。'
     }
+    # ProductCode identifies a release version. The per-build package code distinguishes
+    # the installed MSI from another build made from the same published source.
+    $installer=$database=$summary=$null
+    try {
+        $installer=New-Object -ComObject WindowsInstaller.Installer
+        $database=$installer.OpenDatabase($package.FullName,0)
+        $summary=$database.SummaryInformation(0)
+        $packageCode=$summary.Property(9)
+        if ($packageCode -cnotmatch '^\{[0-9A-F-]{36}\}$') { throw 'MSI package identifier is missing.' }
+    } finally {
+        foreach ($obj in $summary,$database,$installer) {
+            if ($null -ne $obj) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($obj) }
+        }
+    }
+    $mainDigest=(Get-FileHash -LiteralPath (Join-Path $source 'AceModeSwitch.exe') -Algorithm SHA256).Hash
+    $helperDigest=(Get-FileHash -LiteralPath (Join-Path $source 'ModeLogin.exe') -Algorithm SHA256).Hash
     $digest=(Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash
     $stage = Join-Path $PSScriptRoot ('setupbuild-' + [guid]::NewGuid().ToString('N'))
     [void][IO.Directory]::CreateDirectory($stage)
@@ -49,6 +68,9 @@ using System.Reflection;
 internal static class PackageInfo {
     internal const string ProductCode = "$($identity.ProductCode)";
     internal const string Version = "$($identity.Version)";
+    internal const string PackageCode = "$packageCode";
+    internal const string MainDigest = "$mainDigest";
+    internal const string HelperDigest = "$helperDigest";
     internal const string Digest = "$digest";
 }
 "@
@@ -57,7 +79,7 @@ internal static class PackageInfo {
     $options = @('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+','/codepage:65001',
         '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',"/win32icon:$root\AceSwitch.ico","/win32manifest:$PSScriptRoot\SetupLauncher.manifest",
         "/out:$pending","/resource:$($package.FullName),Setup.msi",$metadata,
-        "$PSScriptRoot\SetupLauncher.cs","$PSScriptRoot\SetupPackage.cs","$PSScriptRoot\SetupResult.cs")
+        "$PSScriptRoot\SetupLauncher.cs","$PSScriptRoot\SetupPackage.cs","$PSScriptRoot\SetupResult.cs","$PSScriptRoot\LocationRules.cs")
     & $compiler @options
     if ($LASTEXITCODE) { throw '安装程序编译失败。' }
     if ($signed) {
@@ -68,4 +90,4 @@ internal static class PackageInfo {
     if ($info.MsiSHA256 -cne $digest) { throw '内嵌 MSI 校验失败。' }
     [IO.File]::Move($pending,$destination,$false)
     $info
-} finally { $lock.Dispose() }
+} finally { foreach ($item in $locks) { $item.Dispose() } }

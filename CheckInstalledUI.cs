@@ -478,6 +478,7 @@ internal static class CheckInstalledUI
         var before=Field(record,"Original");
         Put(before,"X",1920u); Put(before,"Y",1080u); Put(before,"Hz",720u);
         Put(record,"Original",before);
+        Put(record,"Monitor",@"DISPLAY\NONEXISTENT\TEST"); Put(record,"Link","unavailable");
         var undo=(Button)main.FindName("UndoStretch");
         var banner=(Border)main.FindName("DisplayRecovery");
         try
@@ -485,8 +486,9 @@ internal static class CheckInstalledUI
             present.Invoke(ui,new object[]{record,null});
             Pump();
             var stretch=(TextBlock)main.FindName("HomeStretch");
-            Require(stretch.Text=="已保留" && undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
-                (string)undo.Content=="恢复显示设置" && ShowsText(main,"已保留拉伸"),"Recovery action hidden");
+            for(int i=0;i<120 && stretch.Text=="检查中";i++) { System.Threading.Thread.Sleep(20);Pump(); }
+            Require(stretch.Text=="待核对" && undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
+                (string)undo.Content=="恢复显示设置" && ShowsText(main,"无法核实原监视器"),"Recovery action hidden");
             Capture(main,prefix+"-retained",1);
             var daily=Enum.Parse(type.Assembly.GetType("LocalAceSwitch.Mode",true),"Daily");
             var plan=Field(Field(ui,"state"),"Daily");
@@ -510,7 +512,7 @@ internal static class CheckInstalledUI
                 Require(ShowsText(popup,"1920 × 1080") && ShowsText(popup,"已保留拉伸"),"Target missing");
             });
             present.Invoke(ui,new object[]{null,"Unavailable"});
-            Require((string)undo.Content=="查看原因" && stretch.Text=="需核对","Unreadable record");
+            Require((string)undo.Content=="查看原因" && stretch.Text=="待核对","Unreadable record");
             present.Invoke(ui,new object[]{null,null});
             Require(!banner.IsVisible && stretch.Text=="未开启","Empty recovery action visible");
         }

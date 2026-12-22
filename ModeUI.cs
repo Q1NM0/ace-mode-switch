@@ -212,16 +212,17 @@ namespace LocalAceSwitch
             int request=++screenRead;
             var screen=Get<TextBlock>("HomeResolution");
             var stretch=Get<TextBlock>("HomeStretch");
-            stretch.Text=problem!=null ? "需核对" : record==null ? "未开启" : "已保留";
-            stretch.Foreground=problem!=null ? Alert : record==null ? Muted : Accent;
             bool targeted=record!=null && record.Monitor!=null && record.Link!=null;
+            stretch.Text=problem!=null || (record!=null && !targeted) ? "待核对" : targeted ? "检查中" : "未开启";
+            stretch.Foreground=problem!=null ? Alert : Muted;
+            stretch.ToolTip=null;
+            ScreenMode.Status status=null;
             var current=await Task.Run(delegate {
-                // A disabled device may no longer expose its PnP interface.
-                // Do not infer an active mode from the saved restore point.
                 if(targeted)
                 {
-                    try { return ScreenMode.ReadDesktop(record.Monitor,record.Link); }
-                    catch(Exception) { targeted=false; }
+                    status=ScreenMode.InspectRetained(record.Monitor,record.Link,record.Original,record.Target,
+                        record.Persistent,record.Enable,record.Scale);
+                    return status.Current;
                 }
                 try { return ScreenMode.ReadDesktop(null,null); }
                 catch(Exception) { return new ScreenMode.Mode(); }
@@ -230,11 +231,15 @@ namespace LocalAceSwitch
             screen.Text=current.X==0 || current.Y==0 ? "暂不可用" :
                 current.Hz<2 ? current.X+" × "+current.Y : current.ToString();
             screen.ToolTip=targeted ? "拉伸屏幕的当前分辨率和刷新率" : "主屏当前分辨率和刷新率";
-            if(targeted && !current.Matches(record.Target))
-            {
-                stretch.Text="待恢复";
-                stretch.Foreground=Alert;
-            }
+            if(status==null) return;
+            bool warn=status.Label=="待核对" || status.Label=="待恢复";
+            stretch.Text=status.Label;
+            stretch.ToolTip=status.Reason;
+            stretch.Foreground=warn ? Alert : Accent;
+            var banner=Get<TextBlock>("RetainedSummary");
+            banner.Text=status.Reason+"　·　原设置 "+record.Original;
+            banner.Foreground=warn ? Alert : Muted;
+            SizeHome();
         }
         private bool AtRest
         {
@@ -662,7 +667,8 @@ namespace LocalAceSwitch
                 Note(rows,"无法读取上次拉伸记录。请在首页核对显示设置，暂不自动重启。",true);
             if(plan.CoverageWarning) Note(rows,"已跳过无法核实的项目，可在「故障诊断」查看。",true);
 
-            OfferGames(rows,options.Games,target);
+            if(pause || !OfferGamePreset(rows,options.Games,choice))
+                OfferGames(rows,options.Games,target);
             var reboot=new CheckBox { Name="RestartAfterApply",Content="应用成功后重启电脑",
                 Foreground=Ink, IsChecked=false, IsEnabled=displayProblem==null && (pause || savedDisplay==null || savedDisplay.Persistent),
                 Margin=new Thickness(1,12,0,5),VerticalContentAlignment=VerticalAlignment.Center };
@@ -751,7 +757,7 @@ namespace LocalAceSwitch
                 if(result==null)
                 {
                     SetMessage(restore==null ? "正在复核预览、备份并保存启动配置…" : "正在保存日常模式并恢复显示设置…",false);
-                    Action saveOption=choice!=null && (stretch || choice.Changed) ? new Action(choice.Save) : null;
+                    Action saveOption=choice!=null && (stretch || choice.Changed || choice.HasPreset) ? new Action(choice.Save) : null;
                     Action recover=restore==null ? null : new Action(()=>RecoverDisplay(restore));
                     var issue=await Task.Run(()=>RetainedDisplay.Commit(target==Mode.Daily,
                         ()=>Engine.Apply(target,approved,saveOption,options.Games),recover));

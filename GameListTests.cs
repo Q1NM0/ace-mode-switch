@@ -134,6 +134,65 @@ internal static class GameListTests
         Set(items[0],"VendorCount",0);
         Console.WriteLine("PASS ACE checkboxes, daily vendor notice, live duplicate warning and unchanged preferences");
     }
+    private static void CheckPresets(object ui,IList items)
+    {
+        const string other="0123456789abcdef0123456789abcdef";
+        Set(items[0],"Key","LocalAceSwitch.China");
+        Set(items[1],"Key","LocalAceSwitch.Game."+other);
+        var choices=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
+        var option=Model("ModeWindow").GetNestedType("SwitchStretch",BindingFlags.NonPublic);
+        var choice=Activator.CreateInstance(option,true);
+        Set(choice,"Screens",Array.CreateInstance(Model("MonitorItem"),0));
+        Set(choice,"Previous",new string[0]);
+        // An unavailable saved monitor must never cause substitution or bypass preflight.
+        var presetType=Model("GamePreset");
+        var saved=Activator.CreateInstance(presetType,Members,null,
+            new object[]{"china",@"DISPLAY\FAKE\123","1440x1080",true,false},null);
+        var profiles=Array.CreateInstance(presetType,1);
+        profiles.SetValue(saved,0);
+        Set(option.GetField("Preferences",Members).GetValue(choice),"Presets",profiles);
+        var settings=Model("ModeWindow").GetNestedType("SwitchOptions",BindingFlags.NonPublic);
+        var options=Activator.CreateInstance(settings,true);
+        Set(options,"Games",choices);
+        var plan=Model("StartupOption").GetField("Change",Members).GetValue(items[0]);
+        Set(ui,"state",Activator.CreateInstance(Model("Snapshot"),true));
+        var dialog=(Window)Model("ModeWindow").GetMethod("ReviewSwitch",Members).Invoke(ui,
+            new object[]{Enum.Parse(Model("Mode"),"Ace"),plan,choice,options});
+        dialog.ShowInTaskbar=false;
+        dialog.ShowActivated=false;
+        dialog.Opacity=0;
+        dialog.WindowStartupLocation=WindowStartupLocation.Manual;
+        dialog.Left=dialog.Top=-22000;
+        dialog.Show();
+        try
+        {
+            Layout(dialog);
+            var picker=Find<ComboBox>(dialog,"SwitchProfile");
+            var start=Find<CheckBox>(dialog,"SwitchGameSelected");
+            var stretch=Find<CheckBox>(dialog,"LinkStretch");
+            var reboot=Find<CheckBox>(dialog,"RestartAfterApply");
+            Check(picker.Items.Count==3 && picker.SelectedIndex==1 && start.IsChecked==true &&
+                stretch.IsChecked==false && reboot.IsChecked==false,"Initial profile changed prior choices");
+            stretch.IsChecked=true;
+            picker.SelectedIndex=2;
+            Check(stretch.IsChecked==false && reboot.IsChecked==false,"New game inherited another game's stretch");
+            start.IsChecked=false;
+            picker.SelectedIndex=1;
+            var ok=Elements(dialog).OfType<Button>().Single(x=>(string)x.Content=="确认应用");
+            Check(stretch.IsChecked==true && start.IsChecked==false && !ok.IsEnabled,
+                "Saved profile not recalled or a missing screen allowed confirmation");
+            stretch.IsChecked=false;
+            Check(ok.IsEnabled,"Optional stretch blocked normal switching");
+            picker.SelectedIndex=0;
+            Layout(dialog);
+            Check(!start.IsVisible && Find<CheckBox>(dialog,"SwitchGame0").IsChecked==true &&
+                Find<CheckBox>(dialog,"SwitchGame1").IsChecked==false,"Multi-select no longer preserves choices");
+            Check(!(bool)Model("GameChoices").GetProperty("Changed",Members).GetValue(choices,null),
+                "Returning to the original selection left pending startup changes");
+            Console.WriteLine("PASS compact game picker, independent stretch, custom settings and no startup writes");
+        }
+        finally { dialog.Close(); }
+    }
     private static void Test(object ui,IList items)
     {
         var panel = Open(ui,items);
@@ -205,6 +264,7 @@ internal static class GameListTests
                 items.Add(Entry("异常示例",@"D:\Other",false,true));
                 items.Add(Entry(null,null,false,false));
                 CheckChoices(ui,items);
+                CheckPresets(ui,items);
                 Test(ui,items);
                 Console.WriteLine("PASS game filters, sign-in stretch entry, counts, no matches, reset, refresh, dark and narrow views");
             }

@@ -118,6 +118,67 @@ namespace LocalAceSwitch
             foreach (RuleChannel channel in Enum.GetValues(typeof(RuleChannel))) AddRuleCard(panel,content,channel);
         }
 
+        private Button ShareImport(Window panel)
+        {
+            var button=Command("导入离线包",delegate {});
+            button.Name="ImportShare";
+            button.ToolTip="从 ZIP 分享包一次导入三套签名规则，不会安装或运行其中的程序。";
+            bool installed=InstallLocation.IsInstalled,ended=false;
+            CancellationTokenSource job=null;
+            Action show=delegate { button.IsEnabled=installed && !manualRules; };
+            show();
+            notifyRules+=show;
+            panel.Closed+=delegate {
+                ended=true;
+                notifyRules-=show;
+                if(job!=null) job.Cancel();
+            };
+            button.Click+=async delegate {
+                if(ended || closed || !button.IsEnabled || applying || busy) return;
+                var picker=new OpenFileDialog { Title="导入离线包中的三套规则（不安装软件）",
+                    Filter="离线分享包 (*.zip)|*.zip",CheckFileExists=true,CheckPathExists=true };
+                if(picker.ShowDialog(panel)!=true || ended || closed || manualRules) return;
+                var path=picker.FileName;
+                if(automaticRules!=null) automaticRules.Cancel();
+                manualRules=true;
+                job=new CancellationTokenSource();
+                var token=job.Token;
+                button.Content="正在校验…";
+                if(notifyRules!=null) notifyRules();
+                try
+                {
+                    var results=await Task.Run(()=>RuleClient.ImportShare(path,token));
+                    if(closed) return;
+                    for(int i=0;i<results.Length;i++)
+                    {
+                        var result=results[i];
+                        string note=result==RuleBundle.Result.Imported ? "已从离线包导入" :
+                            result==RuleBundle.Result.Older ? "已跳过，离线包版本较旧" :
+                            result==RuleBundle.Result.Identical ? "已核对，与离线包一致" :
+                            "未能保存，请检查数据目录并重试";
+                        RuleResult((RuleChannel)i,note,result==RuleBundle.Result.Failed);
+                    }
+                    if(results[(int)RuleChannel.Discovery]==RuleBundle.Result.Imported) RefreshAfterRules();
+                }
+                catch(Exception error)
+                {
+                    if(!ended && !closed && !token.IsCancellationRequested)
+                        MessageBox.Show(panel,"未导入规则。"+(error is InvalidDataException ?
+                            error.Message : "请核对分享包和数据目录后重试。"),"导入离线包",
+                            MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                finally
+                {
+                    job.Dispose();
+                    job=null;
+                    manualRules=false;
+                    if(!ended) button.Content="导入离线包";
+                    if(notifyRules!=null) notifyRules();
+                }
+            };
+            return button;
+        }
+
         private void AddRuleCard(Window panel,StackPanel content,RuleChannel channel)
         {
             int slot=(int)channel;

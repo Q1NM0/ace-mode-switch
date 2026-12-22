@@ -83,10 +83,10 @@ try {
     if ($LASTEXITCODE) { throw 'Diagnostic test build failed.' }
     & $compiler @common /target:exe /main:LocalAceSwitch.RuleProbe /out:RuleProbe.exe @updater InstallLocation.cs DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleProbe.cs SharePackage.cs /r:System.IO.Compression.dll
     if ($LASTEXITCODE) { throw 'Signed rule check tool build failed.' }
-    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs
+    & $compiler @common /target:exe /main:LocalAceSwitch.RuleTests /out:RuleTests.exe DiscoveryRules.cs LauncherRules.cs LauncherProfiles.cs RuleDocument.cs RuleCache.cs RuleTests.cs RuleBundle.cs /r:System.IO.Compression.dll
     if ($LASTEXITCODE) { throw 'Rule validation tests build failed.' }
     if (!$NoUI) {
-        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs SwitchStretch.cs DisplayRecoveryPanel.cs DisplayRecord.cs RetainedDisplay.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs SharePackage.cs /r:System.IO.Compression.dll DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
+        & $compiler @common @wpf /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:winexe /main:LocalAceSwitch.ModeProgram /out:AceModeSwitch.exe /win32icon:AceSwitch.ico /win32manifest:Switch.manifest /resource:Main.xaml,Main.xaml @backend ModeUI.cs LoginStretchPanel.cs DisplayPanel.cs SwitchStretch.cs DisplayRecoveryPanel.cs DisplayRecord.cs RetainedDisplay.cs DesktopGame.cs DisplayLaunch.cs @display @exitSupport ExitAssist.cs ExitPanel.cs Theme.cs Extras.cs SingleInstance.cs @updater RuleDocument.cs RuleCache.cs RuleClient.cs RulePanel.cs UpdatePanel.cs SharePackage.cs RuleBundle.cs /r:System.IO.Compression.dll DataLocation.cs share\LocationRules.cs Diagnostics.cs TrayArtwork.cs @registration BackupCenter.cs
         if ($LASTEXITCODE) { throw 'Mode switch compilation failed.' }
         & $compiler @common @wpf /target:exe /out:CheckInstalledUI.exe CheckInstalledUI.cs
         if ($LASTEXITCODE) { throw 'UI tests build failed.' }

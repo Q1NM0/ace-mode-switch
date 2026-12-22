@@ -136,6 +136,27 @@ namespace LocalAceSwitch
             }
         }
 
+        internal static RuleBundle.Result[] ImportShare(string path,CancellationToken token)
+        {
+            if (!InstallLocation.IsInstalled) throw new InvalidOperationException("请从已安装的主程序导入。");
+            var bundle=RuleBundle.Read(path,FeedKey.Xml,token);
+            RuleBundle.Result[] results=null;
+            Engine.WithLock(delegate {
+                lock(AccountData.ProfileGate)
+                {
+                    results=bundle.Import(Folder(InstallLocation.DataFolder),FeedKey.Xml,Current,Publish,token);
+                }
+            });
+            return results;
+        }
+
+        private static void Publish(RuleChannel channel,RuleDocument saved)
+        {
+            Activate(saved);
+            if (channel==RuleChannel.Launchers) LauncherWarning=null;
+            if (channel==RuleChannel.Profiles) ProfileWarning=null;
+        }
+
         internal static bool Update(string localFile,CancellationToken token,IProgress<int> retry)
         {
             return UpdateChannel(localFile,token,retry,RuleChannel.Discovery);
@@ -173,9 +194,7 @@ namespace LocalAceSwitch
                     changed=active==null || active.Digest!=saved.Digest ||
                         (channel==RuleChannel.Launchers && LauncherRules.Active.Revision!=saved.Revision) ||
                         (channel==RuleChannel.Profiles && LauncherProfiles.Active.Revision!=saved.Revision);
-                    Activate(saved);
-                    if (channel==RuleChannel.Launchers) LauncherWarning=null;
-                    if (channel==RuleChannel.Profiles) ProfileWarning=null;
+                    Publish(channel,saved);
                 }
             });
             return changed;
