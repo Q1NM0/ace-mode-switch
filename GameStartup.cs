@@ -20,11 +20,23 @@ namespace LocalAceSwitch
         internal const string Prefix = "LocalAceSwitch.Game.";
         internal const string China = "LocalAceSwitch.China";
         private const string Run = StartupAudit.Run;
+        // A paused selection is the same logical game preference as its Run
+        // value, but Explorer never executes anything under this private key.
+        internal const string Paused = @"Software\LocalAceSwitch\PausedGames";
         private const string Approval = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
         private const RegistryHive User = RegistryHive.CurrentUser;
         private const RegistryHive Machine = RegistryHive.LocalMachine;
         private const RegistryView View = RegistryView.Registry64;
         private static bool Same(string a,string b) { return String.Equals(a,b,StringComparison.OrdinalIgnoreCase); }
+        internal static bool Daily(Plan plan)
+        {
+            return Object.Equals(plan.Value(Machine,View,@"SYSTEM\CurrentControlSet\Services\ACE-BOOT","Start"),4)
+                && plan.Value(Machine,View,Run,"ACE-Tray")==null;
+        }
+        internal static Slot At(string path,string name)
+        {
+            return new Slot { Hive=User, View=View, Path=path, Name=name };
+        }
         internal static bool IsExtra(string name)
         {
             return name != null && name.StartsWith(Prefix,StringComparison.Ordinal) && GameEntry.IsId(name.Substring(Prefix.Length));
@@ -58,14 +70,50 @@ namespace LocalAceSwitch
             return Setting.From("\"" + LauncherPlan.LoginHelper + "\"" + parameters);
         }
 
+        internal static void Transfer(SystemStore store,Plan plan,bool pause,bool restore=false)
+        {
+            string source=pause ? Run : Paused, target=pause ? Paused : Run;
+            foreach(var name in store.Names(User,View,source).OrderBy(n=>n,StringComparer.Ordinal))
+            {
+                if(name!=China && !IsExtra(name)) continue;
+                var from=At(source,name);
+                if(restore && plan.Edits.Any(e=>Same(e.Slot.Id,from.Id))) continue;
+                var before=store.Read(from);
+                if(before.Kind!=RegistryValueKind.String || !Owned(name,before.Data as string)) continue;
+                // An explicit Windows opt-out must never be turned back on. Keep
+                // that entry and its approval together, exactly as the user left it.
+                if(!Allowed(plan,User,"Run",name)) continue;
+                var to=At(target,name);
+                var current=store.Read(to);
+                var wanted=CurrentHelperSetting(name,before);
+                if(!Same(ClientInfo.CommandPath(wanted.Data as string),LauncherPlan.LoginHelper))
+                {
+                    plan.Check(false,"游戏登录助手位置不匹配，请先核对自启设置。");
+                    continue;
+                }
+                var existing=plan.Edits.FirstOrDefault(e=>Same(e.Slot.Id,to.Id));
+                if(current.Data!=null || (existing!=null && !existing.After.Same(wanted)))
+                {
+                    plan.Check(false,"游戏自启记录冲突，请先核对「游戏自启」及 Windows 启动应用。");
+                    continue;
+                }
+                if(existing==null)
+                    plan.Edits.Add(new Edit { Slot=to, Before=current, After=wanted, GameTransfer=true });
+                else existing.GameTransfer=true;
+                plan.Edits.Add(new Edit { Slot=from, Before=before, After=Setting.From(null), GameTransfer=true });
+            }
+        }
+
         internal static Plan LoginPathChanges(SystemStore store)
         {
             var plan = new Plan(store);
             Edit verification = null;
-            foreach (var name in store.Names(User,View,Run))
+            foreach (var path in new[]{Run,Paused})
+            foreach (var name in store.Names(User,View,path))
             {
                 if (name != China && name != StartupAudit.Name && !IsExtra(name)) continue;
-                var slot = new Slot { Hive = User, View = View, Path = Run, Name = name };
+                if(path==Paused && name==StartupAudit.Name) continue;
+                var slot=At(path,name);
                 var before = store.Read(slot);
                 var after = CurrentHelperSetting(name,before);
                 if (before.Same(after)) continue;
@@ -87,11 +135,26 @@ namespace LocalAceSwitch
             Engine.WithLock(delegate {
                 var store = new SystemStore();
                 var plan = LoginPathChanges(store);
-                if (plan.Edits.Count == 0) return;
-                if (!InstallLocation.IsHelperPath(LauncherPlan.LoginHelper) || !File.Exists(LauncherPlan.LoginHelper))
-                    throw new InvalidOperationException("新安装目录中缺少可用的登录助手，已保留登录项。");
-                Engine.ApplyReadBack(store,plan);
-                changed = plan.Edits.Count;
+                if (plan.Edits.Count!=0)
+                {
+                    if (!InstallLocation.IsHelperPath(LauncherPlan.LoginHelper) || !File.Exists(LauncherPlan.LoginHelper))
+                        throw new InvalidOperationException("新安装目录中缺少可用的登录助手，已保留登录项。");
+                    Engine.ApplyReadBack(store,plan);
+                    changed=plan.Edits.Count;
+                }
+                // Upgrade a previously saved Daily profile on first normal open.
+                // A conflict leaves the UI accessible for diagnosis and review.
+                var legacy=new Plan(store);
+                if(Daily(legacy))
+                {
+                    Transfer(store,legacy,true);
+                    Baseline.CheckConflicts(store,legacy);
+                    if(legacy.Issues.Count==0 && legacy.Edits.Count!=0 && Daily(legacy))
+                    {
+                        Engine.ApplyReadBack(store,legacy);
+                        changed+=legacy.Edits.Count;
+                    }
+                }
             });
             return changed;
         }
@@ -125,7 +188,11 @@ namespace LocalAceSwitch
         {
             var p = new Plan(store);
             var option = new StartupOption { Game = game, Key = key, Shared = shared, Change = p };
-            object existing = p.Value(User,View,Run,key);
+            object active = p.Value(User,View,Run,key);
+            object saved = p.Value(User,View,Paused,key);
+            bool parked = saved!=null;
+            p.Check(!parked || active==null,"同一游戏存在两条自启记录，请先核对。");
+            object existing = saved ?? active;
             string command = existing as string;
             bool ours = Owned(key,command);
             p.Check(ours || existing == null, "同名自启项属于其他程序，已保留。");
@@ -138,7 +205,7 @@ namespace LocalAceSwitch
             bool remove = option.Enabled || (game == null && ours);
             if (remove)
             {
-                if (ours) p.Set(User,View,Run,key,null);
+                if (ours) p.Set(User,View,parked ? Paused : Run,key,null);
             }
             else if (game != null)
             {
@@ -161,14 +228,26 @@ namespace LocalAceSwitch
                 p.Check(File.Exists(game.Evidence),"游戏安装记录已变化，请重新扫描。");
                 if (p.Issues.Count == 0 && target != null)
                 {
-                    p.Set(User,View,Run,key,target);
+                    bool pause=Daily(p);
+                    bool move=ours && parked!=pause;
+                    if(move && !Same(command,target))
+                        p.Check(false,"游戏登录启动项已有变化，请先核对。");
+                    p.Set(User,View,pause ? Paused : Run,key,target);
+                    if(move)
+                    {
+                        p.Set(User,View,parked ? Paused : Run,key,null);
+                        foreach(var edit in p.Edits)
+                            if(edit.Slot.Hive==User && Same(edit.Slot.Name,key) &&
+                                (Same(edit.Slot.Path,Paused) || Same(edit.Slot.Path,Run)))
+                                edit.GameTransfer=true;
+                    }
                     LauncherPlan.SetApproval(p,User,"Run",key,true);
                 }
             }
             Baseline.CheckConflicts(store,p);
             option.Available = p.Issues.Count == 0 && p.Edits.Count != 0;
             option.Description = option.NativeOn ? (option.ManagedOn ? "原有自启与本工具均开启" : "原有启动器 · 每次登录") :
-                option.ManagedOn ? "已开启 · 仅 ACE 模式" :
+                option.ManagedOn ? (parked ? "已选择 · 日常模式暂停" : "已开启 · 仅 ACE 模式") :
                 game == null ? "旧记录 · 未启用" : shared ? "共享启动器" :
                 !String.IsNullOrEmpty(game.SteamId) ? "已关闭 · Steam 单款游戏" : "已关闭";
             return option;
@@ -191,10 +270,11 @@ namespace LocalAceSwitch
                     results.Add(new StartupOption { Game = game, Key = key, Description = "待核对", Change = blocked });
                 }
             }
-            foreach (var name in store.Names(User,View,Run))
+            foreach (var path in new[]{Run,Paused})
+            foreach (var name in store.Names(User,View,path))
             {
                 if ((!IsExtra(name) && !Same(name,China)) || results.Any(r => Same(r.Key,name))) continue;
-                var cmd = new Plan(store).Value(User,View,Run,name) as string;
+                var cmd = new Plan(store).Value(User,View,path,name) as string;
                 if (Owned(name,cmd)) results.Add(Read(store,null,name,false));
             }
             return results;
@@ -228,10 +308,11 @@ namespace LocalAceSwitch
         internal static Plan Cleanup(SystemStore store)
         {
             var plan = new Plan(store);
-            Engine.RemoveAudit(plan);
-            foreach (string name in plan.Names(User,View,Run))
-                if ((Same(name,China) || IsExtra(name)) && Owned(name,plan.Value(User,View,Run,name) as string))
-                    plan.Set(User,View,Run,name,null);
+            Engine.RemoveStartupOptions(plan);
+            foreach (var path in new[]{Run,Paused})
+            foreach (string name in plan.Names(User,View,path))
+                if ((Same(name,China) || IsExtra(name)) && Owned(name,plan.Value(User,View,path,name) as string))
+                    plan.Set(User,View,path,name,null);
             return plan;
         }
     }

@@ -21,6 +21,7 @@ namespace LocalAceSwitch
         private const string Profiles = @"SOFTWARE\LocalAceSwitch\Profiles";
         private const string Registration = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ACLOS";
         private static readonly Slot Managed = new Slot { Hive = User, View = Native, Path = RunKey, Name = "LocalAceSwitch.China" };
+        private static readonly Slot Parked = new Slot { Hive = User, View = Native, Path = @"Software\LocalAceSwitch\PausedGames", Name = "LocalAceSwitch.China" };
         private static readonly Slot VendorApproval = new Slot { Hive = User, View = Native, Path = Approved, Name = "ACLOS" };
         private static readonly Slot IntegritySlot = new Slot { Hive = Machine, View = Native, Path = Integrity, Name = "Enabled" };
         private static readonly Slot Audit = new Slot { Hive = User, View = Native, Path = RunKey, Name = "LocalAceSwitch.Verify" };
@@ -66,6 +67,7 @@ namespace LocalAceSwitch
                 this.noClient = noClient;
                 values[Audit.Id] = Setting.From(null);
                 values[Managed.Id] = Setting.From(null);
+                values[Parked.Id] = Setting.From(null);
                 // This overlay models no additional services. Keep its restore
                 // record isolated from an actual machine already in Daily mode.
                 values[PausePlan.Record.Id] = Setting.From(null);
@@ -85,6 +87,8 @@ namespace LocalAceSwitch
                     if (noClient) return Setting.From(null);
                 }
                 // A real user may already have a saved profile. Never mix it with test data.
+                if (slot.Hive == User && (slot.Path.StartsWith(@"Software\LocalAceSwitch\",StringComparison.OrdinalIgnoreCase) ||
+                    GameStartup.IsExtra(slot.Name))) return Setting.From(null);
                 if (slot.Hive == Machine && String.Equals(slot.Path, Profiles, StringComparison.OrdinalIgnoreCase))
                     return Setting.From(null);
                 return base.Read(slot);
@@ -92,7 +96,8 @@ namespace LocalAceSwitch
 
             internal override string[] Names(RegistryHive hive, RegistryView view, string path)
             {
-                var source = hive == Machine && String.Equals(path, Profiles, StringComparison.OrdinalIgnoreCase)
+                var source = (hive == Machine && String.Equals(path, Profiles, StringComparison.OrdinalIgnoreCase)) ||
+                    (hive == User && path==Parked.Path)
                     ? new string[0] : base.Names(hive, view, path);
                 var names = new HashSet<string>(source, StringComparer.OrdinalIgnoreCase);
                 var keyPrefix = new Slot { Hive = hive, View = view, Path = path, Name = "" }.Id;
@@ -190,8 +195,9 @@ namespace LocalAceSwitch
             Require(plan.Issues.Count == 0, mode + " preflight: " + String.Join(" / ", plan.Issues));
             Require(plan.OpenClient == (openClient && mode == Mode.Ace), "Incorrect launcher opt-in");
             if (!plan.OpenClient)
-                Require(plan.ClientPath == null && !plan.Edits.Any(e => e.Slot.Name == Managed.Name ||
-                    e.Slot.Name == "ACLOS"), "Generic plan depends on a game launch choice");
+                Require(plan.ClientPath == null && !plan.Edits.Any(e => e.Slot.Name == "ACLOS" ||
+                    (e.Slot.Name==Managed.Name && e.Slot.Path!=Parked.Path && e.Slot.Path!=RunKey)),
+                    "Mode switch modified launcher approval or consulted a game installation");
             return plan;
         }
 
@@ -451,6 +457,62 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS baseline: {0} switch(es), exact original bytes, conflict and failure rollback", targets.Length);
         }
 
+        private static void CheckMinimal()
+        {
+            var store=new Overlay(true);
+            Build(store,Mode.Daily).Apply(()=>CheckSettled(store,Mode.Daily));
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true);
+            CheckAudit(store,true);
+            var command=Setting.From("\""+LauncherPlan.LoginHelper+"\" china \"D:\\Games\\aclos-launcher.exe\"");
+            var extra=GameStartup.At(RunKey,GameStartup.Prefix+"0123456789abcdef0123456789abcdef");
+            var selected=Setting.From(GameStartup.ExtraCommand(extra.Name));
+            var game=GameStartup.At(Parked.Path,extra.Name);
+            store.Write(Managed,command);
+            store.Write(extra,selected);
+            Engine.ApplyReadBack(store,Engine.MinimalChanges(store,true));
+            Require(Engine.IsMinimal(new Plan(store)) && store.Read(Audit).Data==null &&
+                store.Read(Managed).Same(command) && store.Read(extra).Same(selected),"Minimal mode blocked ACE startup");
+            var pending=Engine.LocalRestart(new Plan(store));
+            Require(pending!=null && pending.Ace && pending.Restart,"Lost pending restart after removing the Run command");
+            var snapshot=new Snapshot { Daily=Build(store,Mode.Daily), Ace=Build(store,Mode.Ace),
+                LocalRestart=pending, MinimalStartup=true, Helper=true, Boot=pending.Boot };
+            Require(snapshot.Waiting && !snapshot.Hint.Contains("自动"),"Minimal startup restart prompt");
+            snapshot.Boot+=4;
+            Require(!snapshot.Waiting,"Stale restart survived new boot");
+            var daily=Build(store,Mode.Daily);
+            CheckRollback(store,Baseline.WithBackup(store,daily));
+            Engine.Commit(store,Mode.Daily,daily,true);
+            Require(store.Read(Audit).Data==null && store.Read(Managed).Data==null && store.Read(extra).Data==null &&
+                store.Read(Parked).Same(command) && store.Read(game).Same(selected),"Daily user startup not empty");
+            CheckSettled(store,Mode.Daily);
+            var repeat=Engine.MinimalChanges(store,true);
+            Require(repeat.Edits.Count==0 && repeat.Issues.Count==0,"Minimal setting not idempotent");
+            var conflict=Setting.From("Other.exe");
+            store.Write(extra,conflict);
+            Require(Engine.Build(store,Mode.Ace).Issues.Count>0 && store.Read(extra).Same(conflict),
+                "Foreign replacement overwritten on resume");
+            store.Write(extra,Setting.From(null));
+            Engine.Commit(store,Mode.Ace,Build(store,Mode.Ace),true);
+            Require(store.Read(Audit).Data==null && store.Read(Managed).Same(command) && store.Read(extra).Same(selected) &&
+                store.Read(game).Data==null && store.Read(Parked).Data==null,"ACE did not resume exact commands");
+            Engine.ApplyReadBack(store,Engine.MinimalChanges(store,false));
+            Engine.Commit(store,Mode.Daily,Build(store,Mode.Daily),true);
+            CheckAudit(store,false);
+            Require(!Engine.IsMinimal(new Plan(store)) && Engine.LocalRestart(new Plan(store))==null,"Stale restart marker");
+            store.Write(Parked,Setting.From(null));
+            store.Write(Managed,command);
+            var enable=Engine.MinimalChanges(store,true);
+            CheckRollback(store,enable);
+            Engine.ApplyReadBack(store,enable);
+            Require(store.Read(Audit).Data==null && store.Read(Parked).Same(command) && store.Read(Managed).Data==null,
+                "Minimal startup must migrate an existing daily account");
+            var cleanup=GameStartup.Cleanup(store);
+            Engine.ApplyReadBack(store,cleanup);
+            Require(!Engine.IsMinimal(new Plan(store)) && store.Read(Parked).Data==null && store.Read(game).Data==null &&
+                Engine.LocalRestart(new Plan(store))==null,"Uninstall retained startup information");
+            Console.WriteLine("PASS per-account minimal toggle, rollback, restart, two games, conflicts, resume, migration and cleanup");
+        }
+
         private static void CheckGeneralModes()
         {
             var store = new Overlay(true);
@@ -473,7 +535,8 @@ namespace LocalAceSwitch
                 Engine.Commit(store,mode,plan);
                 CheckSettled(store,mode);
                 Require(store.Read(other).Same(original) && store.Read(otherApproval).Same(permission) &&
-                    store.Read(Managed).Same(Setting.From(oldCommand)),
+                    store.Read(mode==Mode.Daily ? Parked : Managed).Same(Setting.From(oldCommand)) &&
+                    store.Read(mode==Mode.Daily ? Managed : Parked).Data==null,
                     "Generic switch changed a game startup setting or a previous opt-in");
             }
             Require(store.RegistrationReads == 0, "Generic switch queried optional client registration");
@@ -540,7 +603,8 @@ namespace LocalAceSwitch
             foreach (Mode target in new[] { Mode.Daily, Mode.Ace })
             {
                 Engine.Commit(store,target,Build(store,target,false));
-                CheckManagedLauncher(store,true);
+                CheckManagedLauncher(store,target==Mode.Ace);
+                Require((store.Read(Parked).Data!=null)==(target==Mode.Daily),"Daily opt-in retention");
                 Require(store.Read(store.NativeLauncher).Same(command) && store.Read(VendorApproval).Same(restricted),
                     "Generic switch overwrote native settings after opt-in");
             }
@@ -607,6 +671,7 @@ namespace LocalAceSwitch
                 Require(modes.SequenceEqual(new[] { Mode.Daily, Mode.Ace }), "Expected exactly Daily and Ace modes");
                 CheckPlanComparison();
                 CheckUnexpectedState();
+                CheckMinimal();
                 CheckGeneralModes();
                 ChinaClient = RegisteredClient();
                 CheckIntegrityPreserved();

@@ -47,7 +47,7 @@ try {
     if ($LASTEXITCODE) { throw 'Data location test build failed.' }
     & $compiler @common /target:exe /r:System.Windows.Forms.dll /r:System.Drawing.dll /define:LOCATION_DIALOG_TESTS /out:LocationDialogTests.exe share\LocationDialog.cs share\LocationDialogTests.cs
     if ($LASTEXITCODE) { throw 'Location dialog test build failed.' }
-    & $compiler @common /target:exe /out:SetupResultTests.exe share\SetupResult.cs share\SetupResultTests.cs
+    & $compiler @common /r:System.Windows.Forms.dll /r:System.Drawing.dll /target:exe /out:SetupResultTests.exe share\SetupResult.cs share\SetupResultTests.cs
     if ($LASTEXITCODE) { throw 'Setup result tests build failed.' }
     & $compiler @common /target:exe /out:SetupPackageTests.exe share\SetupPackage.cs share\SetupPackageTests.cs
     if ($LASTEXITCODE) { throw 'Setup package tests build failed.' }

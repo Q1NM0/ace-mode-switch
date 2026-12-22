@@ -3,11 +3,65 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows.Forms;
+using System.Threading;
 
 namespace LocalAceSetup
 {
     internal static class SetupResult
     {
+        // Derive the clipboard text from the numeric result and Explain's
+        // fixed messages only. The local dialog can also show a private log path.
+        internal static string FailureReport(int code,string log)
+        {
+            string input=code==0 || (code==1603 && !String.IsNullOrEmpty(log)) ? log : "Error "+code;
+            return "ACE 模式切换 4.26　安装诊断"+(code==0 ? "" : "　返回代码 "+code)+"\r\n"+Explain(input);
+        }
+
+        internal static void ShowFailure(string localMessage,string report)
+        {
+            try
+            {
+                using(var dialog=new Form { Text="ACE 模式切换 · 安装诊断", StartPosition=FormStartPosition.CenterScreen,
+                    Width=495, Height=320, MinimizeBox=false, MaximizeBox=false, ShowIcon=false,
+                    Padding=new Padding(18), AutoScaleMode=AutoScaleMode.Dpi })
+                {
+                    var body=new TextBox { Text=localMessage, ReadOnly=true, Multiline=true, WordWrap=true,
+                        BorderStyle=BorderStyle.None, ScrollBars=ScrollBars.Vertical, Dock=DockStyle.Fill,
+                        BackColor=dialog.BackColor, TabStop=false };
+                    var bar=new FlowLayoutPanel { Dock=DockStyle.Bottom, Height=44, FlowDirection=FlowDirection.RightToLeft };
+                    var close=new Button { Text="关闭",DialogResult=DialogResult.OK,Width=90,Height=33 };
+                    var copy=new Button { Text="复制脱敏报告",Width=156,Height=33 };
+                    copy.Click+=delegate {
+                        bool ok=false;
+                        // MSI custom actions can run in a multithreaded apartment.
+                        ThreadStart write=delegate {
+                            try { Clipboard.SetDataObject(report,true,3,80); ok=true; } catch(Exception) {}
+                        };
+                        try
+                        {
+                            if(Thread.CurrentThread.GetApartmentState()==ApartmentState.STA) write();
+                            else
+                            {
+                                var worker=new Thread(write);
+                                worker.SetApartmentState(ApartmentState.STA);
+                                worker.Start();
+                                worker.Join();
+                            }
+                        }
+                        catch(Exception) {}
+                        copy.Text=ok ? "已复制脱敏报告" : "复制失败，请重试";
+                    };
+                    bar.Controls.Add(close); bar.Controls.Add(copy);
+                    dialog.Controls.Add(body); dialog.Controls.Add(bar);
+                    dialog.CancelButton=close; dialog.AcceptButton=close;
+                    dialog.Shown+=delegate { close.Focus(); body.Select(0,0); };
+                    dialog.ShowDialog();
+                }
+            }
+            catch(Exception) { MessageBox.Show(localMessage,"ACE 模式切换 · 安装诊断",MessageBoxButtons.OK,MessageBoxIcon.Warning); }
+        }
+
         internal static bool Matches(Stream input, string expected)
         {
             using (var hash = SHA256.Create())

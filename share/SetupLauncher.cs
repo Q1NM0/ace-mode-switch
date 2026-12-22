@@ -15,8 +15,14 @@ internal static class SetupLauncher
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     private static extern int MsiQueryProductStateW(string productCode);
 
-    private static int Notice(string message,int code)
+    private static int Notice(string message,int code,string report=null)
     {
+        if(code!=0 && code!=3010)
+        {
+            // Preflight messages are fixed locally and contain no file names.
+            SetupResult.ShowFailure(message,report ?? ("ACE 模式切换 "+PackageInfo.Version+"　安装准备　代码 "+code+"\r\n"+message));
+            return code;
+        }
         MessageBox.Show(message, "ACE 模式切换 " + PackageInfo.Version + " · 安装",
             MessageBoxButtons.OK,code == 0 || code == 3010 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         return code;
@@ -50,7 +56,8 @@ internal static class SetupLauncher
         string details = SetupResult.ReadLog(log,folder);
         string reason = SetupResult.Explain(code == 1603 && details.Length != 0 ? details : "Error " + code);
         return Notice("安装未完成。Windows Installer 返回代码 " + code + "。\r\n\r\n" + reason +
-            (details.Length == 0 ? "" : "\r\n\r\n本机日志（可能含个人路径，请勿直接公开）\r\n" + log),code);
+            (details.Length == 0 ? "" : "\r\n\r\n本机日志（可能含个人路径，请勿直接公开）\r\n" + log),code,
+            SetupResult.FailureReport(code,details));
     }
 
     [STAThread]

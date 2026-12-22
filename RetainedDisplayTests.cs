@@ -8,6 +8,15 @@ namespace LocalAceSwitch
         private static void Assert(bool condition) { if(!condition) throw new Exception("Display recovery sequence"); }
         private static void Main()
         {
+            Assert(RetainedDisplay.IsShortcut(new[]{"--restore-display"}));
+            Assert(!RetainedDisplay.IsShortcut(new string[0]) &&
+                !RetainedDisplay.IsShortcut(new[]{"--restore-display","some-file"}) &&
+                !RetainedDisplay.IsShortcut(new[]{"--tray"}));
+            int attempts=0;
+            Assert(RetainedDisplay.RestoreFromShortcut<string>(()=>null,x=>attempts++)==null && attempts==0);
+            Assert(RetainedDisplay.RestoreFromShortcut(()=>"original",x=>attempts++)=="original" && attempts==1);
+            try { RetainedDisplay.RestoreFromShortcut(()=>"original",x=>{throw new InvalidOperationException();}); Assert(false); }
+            catch(InvalidOperationException) {}
             int saved=0,recovered=0;
             Action commit=()=>saved++;
             Action recover=()=>{ Assert(saved==3); recovered++; };

@@ -24,6 +24,10 @@ namespace LocalAceSwitch
                 if (Service != null) return Service == "ACE-BOOT" ? "ACE 预启动驱动" : Service;
                 if (MachinePause) return "组件原启动设置";
                 if (Path == @"SOFTWARE\LocalAceSwitch\Profiles") return "本机配置备份";
+                if (Path == @"Software\LocalAceSwitch\PausedGames")
+                    return Name=="LocalAceSwitch.China" ? "无畏契约自启选择" : "游戏自启选择";
+                if (Path == @"Software\LocalAceSwitch\Preferences")
+                    return Name=="MinimalStartup" ? "极简启动" : "待重启记录";
                 if (Name.StartsWith("LocalAceSwitch.Game.",StringComparison.Ordinal))
                     return Path.EndsWith(@"\Run", StringComparison.OrdinalIgnoreCase) && Path.IndexOf("StartupApproved") < 0
                         ? "游戏登录启动项" : "游戏自启许可";
@@ -167,12 +171,17 @@ namespace LocalAceSwitch
     {
         internal Slot Slot;
         internal Setting Before, After;
+        // Two separately verified writes can move one game preference without
+        // changing the user's selection or its original backup.
+        internal bool GameTransfer;
         internal string ValueLabel(Setting value)
         {
             if (Slot.MachinePause && Slot.Service == null) return value.Data == null ? "无" : "已暂存";
             if (Slot.Service != null)
                 return new[] { "引导", "随系统启动", "自动", "按需启动", "禁用" }[(int)value.Data];
             if (Slot.Name == "TrayCommand") return value.Data == null ? "无" : "已备份";
+            if (Slot.Path == @"Software\LocalAceSwitch\PausedGames") return value.Data==null ? "无" : "暂存";
+            if (Slot.Path == @"Software\LocalAceSwitch\Preferences") return value.Data==null ? "无" : "已保存";
             if (Slot.Path.IndexOf("StartupApproved", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 byte[] marker = value.Data as byte[];
@@ -265,6 +274,7 @@ namespace LocalAceSwitch
                 var a = Edits[i];
                 var b = other.Edits[i];
                 if (a.Slot.Id != b.Slot.Id || a.Slot.Service != b.Slot.Service || a.Slot.MachinePause != b.Slot.MachinePause ||
+                    a.GameTransfer!=b.GameTransfer ||
                     !a.Before.Same(b.Before) || !a.After.Same(b.After)) return false;
             }
             return true;
@@ -294,7 +304,8 @@ namespace LocalAceSwitch
                 foreach (var edit in written)
                 {
                     // Keep the recovery record if any earlier rollback step failed.
-                    if (issues.Count > 0 && edit.Slot.MachinePause && edit.Slot.Service == null && edit.After.Data != null)
+                    if (issues.Count > 0 && (edit.GameTransfer || edit.Slot.MachinePause) &&
+                        edit.Slot.Service == null && edit.After.Data != null)
                         continue;
                     try
                     {

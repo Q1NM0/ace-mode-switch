@@ -12,6 +12,7 @@ namespace LocalAceSwitch
     internal sealed class ComponentReport
     {
         internal string Summary, Detail, Discovery;
+        internal string SupportDetails;
         internal int RuleRevision;
         internal bool Warning, Busy, Unknown, CanPause, GameActive;
         internal bool GameUncertain, ServiceAccessDenied;
@@ -193,6 +194,7 @@ namespace LocalAceSwitch
             internal bool RegistrationUnknown, ProcessUnknown, GameUnknown, DriverListIncomplete;
             internal bool ServiceAccessDenied;
             private int deniedDisabledServices;
+            private readonly List<string> observations=new List<string>();
 
             private readonly int revision;
             internal Inventory() : this(DiscoveryRules.Active) { }
@@ -253,15 +255,24 @@ namespace LocalAceSwitch
                     if(!driver && (kind==0x10 || kind==0x20) && Object.Equals(start,4))
                         deniedDisabledServices++;
                 }
-                Service(name,driver,null);
+                Service(name,driver,null,AccessDenied(error));
             }
-            internal void Service(string name, bool driver, ServiceControllerStatus? status)
+            internal void Service(string name, bool driver, ServiceControllerStatus? status,bool denied=false)
             {
                 if (Same.Equals(name,"ACE-BOOT") && !driver) RegistrationUnknown = true;
                 var group = Same.Equals(name,"ACE-BOOT") ? boot : driver ? drivers : services;
                 group.Add(status);
                 if (status == ServiceControllerStatus.Stopped) stopped.Add(name);
                 else uncertainOrActive.Add(name);
+                // Never copy discovered service names, registry paths or exception text.
+                if(status!=ServiceControllerStatus.Stopped && observations.Count<16)
+                {
+                    string label=name!=null && name.Length<=48 && KnownService(name) && !name.Contains("\n")
+                        ? name : driver ? "其他驱动" : "其他服务";
+                    string reason=denied ? "拒绝访问" : !status.HasValue ? "状态未知" :
+                        status==ServiceControllerStatus.Running ? "运行中" : "未确认停止";
+                    observations.Add(label+"　"+reason);
+                }
             }
 
             // A matching file name can flag an unreadable process for review.
@@ -363,11 +374,19 @@ namespace LocalAceSwitch
                     busy ? "ACE 仍有活动项" : uncertain ? "部分状态未知" : "已识别项未见活动";
                 if (busy && uncertain) summary += "，部分状态未知";
                 var confirmed = new HashSet<string>(stopped,Same);
+                var support=new List<string>(observations);
+                if(RegistrationUnknown || leftovers.Count!=residue.Count) support.Add("部分登记无法核实");
+                if(DriverListIncomplete) support.Add("驱动列表读取不完整");
+                if(ProcessUnknown) support.Add("进程状态无法核实");
+                if(GameUnknown) support.Add("游戏或启动器状态无法核实");
+                if(game>0) support.Add("游戏或启动器仍在运行");
+                if(ace>0) support.Add("其他 ACE 进程仍在运行");
                 confirmed.ExceptWith(uncertainOrActive);
                 confirmed.ExceptWith(residue);
                 return new ComponentReport {
                     stopped = confirmed, residue = leftovers,
                     Summary = summary, Detail = String.Join("\r\n",lines), Discovery = DiscoveryText(), RuleRevision = revision,
+                    SupportDetails = String.Join("\r\n",support),
                     Busy = busy, Unknown = uncertain, Warning = busy || uncertain, GameActive = game > 0,
                     GameUncertain = GameUnknown || ProcessUnknown, ServiceAccessDenied = ServiceAccessDenied,
                     OnlyDisabledServiceAccessDenied = !busy && !otherUnknown && deniedDisabledServices>0 &&

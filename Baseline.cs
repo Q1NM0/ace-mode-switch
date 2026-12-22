@@ -194,6 +194,28 @@ namespace LocalAceSwitch
         private const string ResolveConflict =
             "请先核对当前设置。若要保留当前值作为新的起点，请选择“放弃旧备份”，再重新应用模式。";
 
+        // Keep the existing v1 backup format and compare the same logical game
+        // selection, whether it is active in Run or paused for this account.
+        private static Slot Logical(Slot slot)
+        {
+            return slot.Hive==User && slot.View==Native && Equal(slot.Path,GameStartup.Paused) ?
+                GameStartup.At(Run,slot.Name) : slot;
+        }
+        private static Slot Physical(SystemStore store,Slot slot,Plan plan)
+        {
+            if(slot.Hive!=User || !Equal(slot.Path,Run)) return slot;
+            var parked=GameStartup.At(GameStartup.Paused,slot.Name);
+            var saved=store.Read(parked);
+            if(saved.Data==null) return slot;
+            plan.Check(store.Read(slot).Data==null && saved.Kind==RegistryValueKind.String &&
+                GameStartup.Owned(slot.Name,saved.Data as string),"游戏自启记录冲突，未覆盖当前设置。");
+            return parked;
+        }
+        private static bool RestoresDaily(History history,Plan plan)
+        {
+            var boot=history.Items.FirstOrDefault(i=>i.Slot.Service=="ACE-BOOT");
+            return boot==null ? GameStartup.Daily(plan) : Object.Equals(boot.Original.Data,4);
+        }
         private static void CheckChanges(SystemStore store, Plan pending, Plan result, History h)
         {
             bool conflict = false;
@@ -201,8 +223,11 @@ namespace LocalAceSwitch
             {
                 // Additional components have their own machine-wide restore record.
                 if (edit.Slot.MachinePause) continue;
-                CheckSlot(edit.Slot);
-                Item item = h.Items.Find(x => Equal(x.Slot.Id, edit.Slot.Id));
+                var slot=Logical(edit.Slot);
+                CheckSlot(slot);
+                // Compare the source against the existing preference just once.
+                if(edit.GameTransfer && edit.Before.Data==null) continue;
+                Item item = h.Items.Find(x => Equal(x.Slot.Id,slot.Id));
                 if (item == null) continue;
                 if (!store.Read(edit.Slot).Same(edit.Before))
                 {
@@ -211,7 +236,7 @@ namespace LocalAceSwitch
                 }
                 // A user may have reverted an item to its original value. Any other
                 // unrecognized before-image would be lost if Latest were replaced.
-                var comparison = InstalledValue(edit.Slot,edit.Before);
+                var comparison = InstalledValue(slot,edit.Before);
                 if (!item.Latest.Same(comparison) && !item.Original.Same(comparison))
                 {
                     conflict = true;
@@ -251,16 +276,17 @@ namespace LocalAceSwitch
             if (plan.Issues.Count > 0) return plan;
             foreach (var change in pending.Edits)
             {
-                if (change.Slot.MachinePause) continue;
-                var item = h.Items.Find(x => Equal(x.Slot.Id,change.Slot.Id));
+                if (change.Slot.MachinePause || change.GameTransfer) continue;
+                var slot=Logical(change.Slot);
+                var item = h.Items.Find(x => Equal(x.Slot.Id,slot.Id));
                 if (item == null)
                 {
-                    item = new Item { Slot = change.Slot, Original = change.Before, Context = Context(store,change.Slot) };
+                    item = new Item { Slot = slot, Original = change.Before, Context = Context(store,slot) };
                     h.Items.Add(item);
                 }
                 item.Latest = change.After;
             }
-            if (pending.Edits.Any(e => !e.Slot.MachinePause))
+            if (pending.Edits.Any(e => !e.Slot.MachinePause && !e.GameTransfer))
                 plan.Edits.Add(new Edit { Slot = Record, Before = previous, After = Setting.From(Save(h)) });
             plan.Edits.AddRange(pending.Edits);
             return plan;
@@ -313,13 +339,13 @@ namespace LocalAceSwitch
                 }
                 else if (Equal(s.Name,"LocalAceSwitch.China"))
                 {
-                    object active = plan.Value(User,Native,Run,s.Name);
+                    object active = store.Read(Physical(store,GameStartup.At(Run,s.Name),plan)).Data;
                     var expected = "\"" + LauncherPlan.LoginHelper + "\" china \"" + ClientInfo.InstalledPath(plan.Value) + "\"";
                     plan.Check(active == null || Equal(active as string,expected), "国服登录项已更换，未恢复许可。");
                 }
                 else if (GameStartup.IsExtra(s.Name))
                 {
-                    object active = plan.Value(User,Native,Run,s.Name);
+                    object active = store.Read(Physical(store,GameStartup.At(Run,s.Name),plan)).Data;
                     plan.Check(active == null || (active as string) == GameStartup.ExtraCommand(s.Name),"游戏登录项已更换，未恢复许可。");
                 }
                 else
@@ -348,7 +374,8 @@ namespace LocalAceSwitch
                 // A round trip already undid this edit. A later change belongs to
                 // the user or another app and must not block unrelated restoration.
                 if (item.Original.Same(item.Latest)) continue;
-                var current = store.Read(item.Slot);
+                var physical=Physical(store,item.Slot,plan);
+                var current = store.Read(physical);
                 if (current.Same(item.Original)) continue;
                 if (!current.Same(item.Latest))
                 {
@@ -356,7 +383,10 @@ namespace LocalAceSwitch
                     continue;
                 }
                 CheckRestoreTarget(store,plan,item);
-                plan.Edits.Add(new Edit { Slot = item.Slot, Before = current, After = item.Original });
+                if(current.Data==null && item.Slot.Hive==User && Equal(item.Slot.Path,Run) &&
+                    RestoresDaily(h,plan))
+                    physical=GameStartup.At(GameStartup.Paused,item.Slot.Name);
+                plan.Edits.Add(new Edit { Slot = physical, Before = current, After = item.Original });
             }
             if (plan.Issues.Count == 0)
                 plan.Edits.Add(new Edit { Slot = Record, Before = record, After = Setting.From(null) });

@@ -43,7 +43,7 @@ namespace LocalAceSwitch
             internal override void CheckServiceAccess(string name) { throw new Exception("Unexpected service access"); }
             internal override void Write(Slot slot, Setting value)
             {
-                bool ownRun = slot.Hive == User && slot.View == Native && Same.Equals(slot.Path,Run) &&
+                bool ownRun = slot.Hive == User && slot.View == Native && (Same.Equals(slot.Path,Run) || Same.Equals(slot.Path,Paused)) &&
                     (slot.Name == Key || GameStartup.IsExtra(slot.Name));
                 bool approval = Same.Equals(slot.Path,Approval) || Same.Equals(slot.Path,Approval + "32");
                 bool backup = slot.Hive == Machine && Same.Equals(slot.Path,@"SOFTWARE\LocalAceSwitch\Profiles");
@@ -148,8 +148,35 @@ namespace LocalAceSwitch
             Console.WriteLine("PASS game identity, local evidence boundaries and exact command ownership");
         }
 
+        private const string Paused=@"Software\LocalAceSwitch\PausedGames";
+        private const string Boot=@"SYSTEM\CurrentControlSet\Services\ACE-BOOT";
+        private static void CheckPausedChoice(GameInfo game)
+        {
+            var store=new Overlay();
+            store.Seed(Boot,"Start",4,Machine);
+            var choice=GameStartup.Read(store,game,Key,false);
+            Require(choice.Available,"Missing daily toggle");
+            GameStartup.Commit(store,choice);
+            Require(store.Get(Run,Key).Data==null && GameStartup.Owned(Key,store.Get(Paused,Key).Data as string),
+                "Daily selection must not schedule a sign-in helper");
+            var off=GameStartup.Read(store,game,Key,false);
+            Require(off.Enabled && off.ManagedOn && off.Available,"Paused choice must stay editable");
+            GameStartup.Commit(store,off);
+            Require(store.Get(Run,Key).Data==null && store.Get(Paused,Key).Data==null,"Daily opt out");
+            GameStartup.Commit(store,GameStartup.Read(store,game,Key,false));
+            var selected=store.Get(Paused,Key);
+            Restore(store);
+            Require(store.Get(Run,Key).Data==null && store.Get(Paused,Key).Data==null,"Restore while paused");
+            store.Seed(Paused,Key,selected.Data);
+            GameStartup.Commit(store,GameStartup.Read(store,game,Key,false));
+            Restore(store);
+            Require(store.Get(Run,Key).Data==null && store.Get(Paused,Key).Same(selected),
+                "Restoring a disabled choice while staying in Daily must keep it paused");
+            Console.WriteLine("PASS daily choice, edit and restoration without creating Run entries");
+        }
         private static void CheckValorant(GameInfo game)
         {
+            CheckPausedChoice(game);
             var store = new Overlay();
             const string other = "OtherGame";
             const string otherCommand = "\"C:\\Other\\Launcher.exe\" --login";

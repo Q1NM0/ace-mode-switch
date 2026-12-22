@@ -16,6 +16,8 @@ namespace LocalAceSwitch
         private const string Services = @"SYSTEM\CurrentControlSet\Services\";
         private const string Run = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
         private const string Backup = @"SOFTWARE\LocalAceSwitch";
+        private const string Options = @"Software\LocalAceSwitch\Preferences";
+        private const string Minimal = "MinimalStartup", RestartMarker = "RestartPending";
         private const string MutexName = @"Global\LocalAceSwitch.Settings.204C77DD";
         private static readonly string Files = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
 
@@ -95,6 +97,9 @@ namespace LocalAceSwitch
 
             LauncherPlan.Build(plan, mode, openClient);
             PausePlan.Append(store,plan,mode);
+            // A pre-4.26 profile is already saved. Its game choices migrate
+            // separately on first normal open, not as a new mode switch.
+            if(plan.Edits.Count!=0) GameStartup.Transfer(store,plan,!ace);
             return plan;
         }
 
@@ -201,13 +206,15 @@ namespace LocalAceSwitch
             catch (Exception) { state.Duplicates = new DuplicateReport { Summary = "部分位置无法确认", Detail = "无法核对所有安装目录，请稍后重试。", Warning = true }; }
             object entry = state.Daily.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
             state.Audit = StartupAudit.Parse(entry as string);
+            state.MinimalStartup=IsMinimal(state.Daily);
+            state.LocalRestart=LocalRestart(state.Daily);
             foreach (var mode in new[] { Mode.Daily, Mode.Ace })
             {
                 var plan = state.For(mode);
                 if (plan.Edits.Count == 0) continue;
                 plan.Check(entry == null || state.Audit != null,"登录检查项名称已被其他程序使用。");
                 plan.Check(state.Helper,"缺少登录检查助手，请重新安装本工具。");
-                plan.Restart = NeedsRestart(mode,plan, state.Driver,state.Audit,state.Boot);
+                plan.Restart = NeedsRestart(mode,plan, state.Driver,state.Audit ?? state.LocalRestart,state.Boot);
                 Baseline.CheckConflicts(store,plan);
             }
             state.Checked = DateTime.Now;
@@ -250,17 +257,84 @@ namespace LocalAceSwitch
             return "未通过检查，请刷新";
         }
 
+        internal static bool IsMinimal(Plan plan)
+        {
+            return Object.Equals(plan.Value(User,Native,Options,Minimal),1);
+        }
+        // With no Verify command in Run, only remember the mode and boot.
+        // This account-local value is data, never a command to be executed.
+        internal static StartupAudit LocalRestart(Plan plan)
+        {
+            string value=plan.Value(User,Native,Options,RestartMarker) as string;
+            long boot;
+            if(String.IsNullOrEmpty(value) || value.Length<2 || value.Length>18 ||
+                (value[0]!='A' && value[0]!='D') ||
+                !Int64.TryParse(value.Substring(1),System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out boot) ||
+                boot<=0 || boot>DateTime.MaxValue.Ticks/TimeSpan.TicksPerSecond) return null;
+            return new StartupAudit { Ace=value[0]=='A', Restart=true, Boot=boot };
+        }
+        private static void RememberRestart(Plan plan,bool ace,bool restart,long boot)
+        {
+            plan.Set(User,Native,Options,RestartMarker,
+                restart ? (ace ? "A" : "D")+boot.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+        }
+        internal static Plan MinimalChanges(SystemStore store,bool enabled)
+        {
+            var plan=new Plan(store);
+            if(enabled && GameStartup.Daily(plan))
+            {
+                GameStartup.Transfer(store,plan,true);
+                Baseline.CheckConflicts(store,plan);
+            }
+            var option=plan.Value(User,Native,Options,Minimal);
+            plan.Check(option==null || Object.Equals(option,1),"极简启动设置无法识别，请先核对账户配置。");
+            plan.Set(User,Native,Options,Minimal,enabled ? (object)1 : null);
+            if(enabled)
+            {
+                var entry=plan.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
+                var audit=StartupAudit.Parse(entry as string);
+                plan.Check(entry==null || audit!=null,"登录检查项名称已被其他程序使用。");
+                if(audit!=null)
+                {
+                    RememberRestart(plan,audit.Ace,audit.Restart,audit.Boot);
+                    plan.Set(User,Native,StartupAudit.Run,StartupAudit.Name,null);
+                }
+            }
+            return plan;
+        }
+        internal static void SetMinimalStartup(bool enabled)
+        {
+            WithLock(delegate {
+                var store=new SystemStore();
+                var plan=MinimalChanges(store,enabled);
+                ApplyReadBack(store,plan);
+            });
+            Activity.Log("极简启动",enabled ? "已开启。切换后手动打开工具核对。" : "已关闭。下次切换后随登录核对。");
+        }
         internal static void RemoveAudit(Plan plan)
         {
             var entry = plan.Value(User,Native,StartupAudit.Run,StartupAudit.Name);
             if (StartupAudit.Parse(entry as string) != null)
                 plan.Set(User,Native,StartupAudit.Run,StartupAudit.Name,null);
+            if(LocalRestart(plan)!=null) RememberRestart(plan,false,false,0);
+        }
+        internal static void RemoveStartupOptions(Plan plan)
+        {
+            RemoveAudit(plan);
+            if(IsMinimal(plan)) plan.Set(User,Native,Options,Minimal,null);
         }
         internal static Plan Recovery(SystemStore store, bool discard)
         {
             var plan = discard ? Baseline.Discard(store) : Baseline.Restore(store);
             if (!discard && plan.Issues.Count == 0) PausePlan.Append(store,plan,Mode.Ace);
-            if (!discard && plan.Issues.Count == 0) RemoveAudit(plan);
+            if (!discard && plan.Issues.Count == 0)
+            {
+                var boot=plan.Edits.FirstOrDefault(e=>e.Slot.Service=="ACE-BOOT");
+                if(boot!=null && (Object.Equals(boot.After.Data,1) || Object.Equals(boot.After.Data,4)))
+                    GameStartup.Transfer(store,plan,Object.Equals(boot.After.Data,4),true);
+                RemoveAudit(plan);
+            }
             return plan;
         }
         internal static void Restore(Plan preview, bool discard = false)
@@ -352,8 +426,11 @@ namespace LocalAceSwitch
                 if (entry != null && previous == null)
                     throw new InvalidOperationException("登录检查项名称已被占用，未写入。");
                 long boot = StartupAudit.BootTime();
-                bool restart = NeedsRestart(mode,plan,Running("ACE-BOOT"),previous,boot);
-                changes.Set(User,Native,StartupAudit.Run,StartupAudit.Name,StartupAudit.Create(mode == Mode.Ace,restart,boot));
+                bool restart = NeedsRestart(mode,plan,Running("ACE-BOOT"),previous ?? LocalRestart(plan),boot);
+                bool minimal=IsMinimal(plan);
+                RememberRestart(changes,mode==Mode.Ace,minimal && restart,boot);
+                changes.Set(User,Native,StartupAudit.Run,StartupAudit.Name,
+                    minimal ? null : StartupAudit.Create(mode == Mode.Ace,restart,boot));
             }
             changes.Apply(delegate {
                 Plan actual = Build(store, mode, preview.OpenClient);
@@ -372,7 +449,8 @@ namespace LocalAceSwitch
         internal Plan Daily, Ace;
         internal string Driver, Tray, Integrity;
         internal DateTime Checked;
-        internal StartupAudit Audit;
+        internal StartupAudit Audit, LocalRestart;
+        internal bool MinimalStartup;
         internal DuplicateReport Duplicates;
         internal ComponentReport Components;
         internal bool HasPause, LegacyDaily;
@@ -391,7 +469,14 @@ namespace LocalAceSwitch
             }
         }
         internal string SavedName { get { return Saved.HasValue ? Engine.Name(Saved.Value) : LegacyDaily ? "旧版日常模式" : "自定义配置"; } }
-        internal bool Waiting { get { return Saved.HasValue && Audit != null && Audit.Ace == (Saved == Mode.Ace) && Audit.Pending(Boot); } }
+        internal bool Waiting
+        {
+            get
+            {
+                var check=Audit ?? LocalRestart;
+                return Saved.HasValue && check!=null && check.Ace==(Saved==Mode.Ace) && check.Pending(Boot);
+            }
+        }
         internal bool ActivityWarning
         {
             get { return Components == null || Components.Unknown || (Components.Busy && Saved != Mode.Ace); }
@@ -426,7 +511,8 @@ namespace LocalAceSwitch
                 if (!Saved.HasValue) return "配置与预设不完全匹配。选择一种模式可查看差异。";
                 if (!Helper) return UnreadableFiles.Contains("ModeLogin.exe") ?
                     "无法读取登录检查助手，请核对访问权限。" : "缺少登录检查助手，请修复安装。";
-                if (Waiting) return "请先保存手头的工作。重启并登录后会自动核对，结果记入历史。";
+                if (Waiting) return MinimalStartup || Audit==null ? "请先保存手头的工作。重启后打开工具核对。" :
+                    "请先保存手头的工作。重启并登录后会自动核对，结果记入历史。";
                 if (Driver != "运行中" && Driver != "已停止") return "暂时无法确认驱动状态，请刷新或检查安装。";
                 if (Saved == Mode.Ace && Driver != "运行中") return "ACE 驱动未运行，请检查官方客户端及启动设置。";
                 if (Components == null || Components.Unknown)
@@ -446,7 +532,7 @@ namespace LocalAceSwitch
         }
         internal string ReportWithStatus(string status)
         {
-            return "ACE 模式切换 4.25　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
+            return "ACE 模式切换 4.26　" + Checked.ToString("yyyy-MM-dd HH:mm:ss") +
                 "\r\n状态　" + status + "\r\n本次开机\r\nACE 预启动驱动　" + Driver +
                 "\r\nACE 托盘　" + Tray + "\r\n内存完整性　" + Integrity +
                 "\r\nACE 安装检查　" + Duplicates.Summary +

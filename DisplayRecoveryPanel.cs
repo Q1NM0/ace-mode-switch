@@ -22,6 +22,7 @@ namespace LocalAceSwitch
         }
         private void PresentDisplayRecord(DisplayRecord record,string problem)
         {
+            RefreshScreenSummary(record,problem);
             bool found=record!=null || problem!=null;
             Get<Border>("DisplayRecovery").Visibility=found ? Visibility.Visible : Visibility.Collapsed;
             Get<TextBlock>("RetainedSummary").Text=problem!=null ? "上次的拉伸恢复记录需要核对" :
@@ -55,6 +56,29 @@ namespace LocalAceSwitch
                     ScreenMode.VerifiedName(saved.Monitor,saved.Link,saved.Original,saved.Persistent);
                     saved.Delete();
                 });
+        }
+
+        // Standalone Start menu action. No main window, mode change, launch or update check.
+        internal static void RestoreFromShortcut()
+        {
+            string message;
+            bool failed=false;
+            try
+            {
+                if(!InstallLocation.IsInstalled)
+                    throw new InvalidOperationException("请使用当前安装目录对应的开始菜单快捷方式。");
+                var record=RetainedDisplay.RestoreFromShortcut<DisplayRecord>(DisplayRecord.Read,RecoverDisplay);
+                message=record==null ? "当前账户没有待恢复的拉伸记录。未更改显示设置。" :
+                    "已恢复原显示设置　"+record.Original;
+            }
+            catch(Exception e)
+            {
+                failed=true;
+                message="未确认显示设置已恢复。"+e.GetBaseException().Message+
+                    "\n\n请核对原监视器连接后重试。必要时在设备管理器中启用原监视器，再检查分辨率和显卡缩放。";
+            }
+            MessageBox.Show(message,"恢复显示设置",MessageBoxButton.OK,
+                failed ? MessageBoxImage.Warning : MessageBoxImage.Information);
         }
 
         // From the home screen the normal path needs just one click.

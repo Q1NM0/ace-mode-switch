@@ -83,6 +83,22 @@ namespace LocalAceSwitch
             catch(InvalidOperationException e) { return e.Message; }
             throw new Exception("expected refusal");
         }
+        private static void HomeReadout()
+        {
+            var f=new Fake { ExpectedName=null,Now=Value(720,1920,1080) };
+            f.Modes.Clear();
+            Require(Display.ReadDesktopOn(f,null,null).Matches(f.Now),"primary desktop without stretch support");
+            f.ExpectedName=Name;
+            f.Now=Value(120);
+            Require(Display.ReadDesktopOn(f,Id,"link2").Matches(f.Now),"read actual target without probing");
+            Refused(()=>Display.ReadDesktopOn(f,Id,"link1"));
+            f.OnRead=x=>x.Paths=new string[0];
+            Refused(()=>Display.ReadDesktopOn(f,Id,"link2"));
+            Refused(()=>Display.ReadDesktopOn(f,Id,"link2"));
+            Require(f.Tests==0 && f.Writes.Count==0 && f.Persists==0 && f.SavedReads==0 &&
+                f.TrialProbes==0,"home must be read-only");
+            Console.WriteLine("PASS primary desktop, retained screen, disconnect, changed route, no trial or writes");
+        }
         private static void Levels()
         {
             var f=new Fake();
@@ -583,6 +599,7 @@ namespace LocalAceSwitch
         // No actual ChangeDisplaySettingsEx call, including no CDS_TEST.
         private static void Inspect()
         {
+            Console.WriteLine("READ ONLY primary screen "+Display.ReadDesktop(null,null));
             var devices=MonitorDevice.List();
             Console.WriteLine("READ ONLY present={0}",devices.Length);
             foreach(var d in devices)
@@ -603,7 +620,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }

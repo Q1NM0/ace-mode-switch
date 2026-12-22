@@ -19,6 +19,8 @@ namespace LocalAceSwitch
         private static void Main(string[] args)
         {
             Action ticket=null;
+            bool restoreOnly=RetainedDisplay.IsShortcut(args);
+            if(!restoreOnly && args.Contains("--restore-display")) return;
             try
             {
                 if(args.Length>0 && args[0]=="--login-stretch")
@@ -36,12 +38,20 @@ namespace LocalAceSwitch
                             app.Dispatcher.BeginInvoke(new Action(delegate { if (ui != null) ui.ShowExisting(); }));
                     }))
                     {
+                        if(restoreOnly)
+                            MessageBox.Show("工具已打开。请在首页点「恢复显示设置」。若正在切换模式，请先等待切换完成。",
+                                "恢复显示设置",MessageBoxButton.OK,MessageBoxImage.Information);
                         if(ticket!=null)
                         {
                             LoginBridge.Cancel(ticket);
                             MessageBox.Show("主窗口已打开，本次已跳过游戏自启。需要时请从「更多」打开「4:3 拉伸」。",
                                 "自启拉伸",MessageBoxButton.OK,MessageBoxImage.Information);
                         }
+                        return;
+                    }
+                    if(restoreOnly)
+                    {
+                        ModeWindow.RestoreFromShortcut();
                         return;
                     }
                     if (InstallLocation.IsInstalled)
@@ -167,6 +177,9 @@ namespace LocalAceSwitch
                 if(loginTicket==null) await RefreshView();
                 else await RunStretchLogin();
             };
+            Window.Activated += delegate {
+                if(!busy && !closed && state!=null) RefreshScreenSummary(savedDisplay,displayProblem);
+            };
             Window.PreviewKeyDown += async delegate(object sender, KeyEventArgs e)
             {
                 if (busy) return;
@@ -192,6 +205,37 @@ namespace LocalAceSwitch
             return Theme.ColorOf(html);
         }
         private bool ToolsOpen { get { return Get<Border>("ToolRow").Visibility==Visibility.Visible; } }
+        private int screenRead;
+        private async void RefreshScreenSummary(DisplayRecord record,string problem)
+        {
+            // A restore may finish while the previous screen is being queried.
+            int request=++screenRead;
+            var screen=Get<TextBlock>("HomeResolution");
+            var stretch=Get<TextBlock>("HomeStretch");
+            stretch.Text=problem!=null ? "需核对" : record==null ? "未开启" : "已保留";
+            stretch.Foreground=problem!=null ? Alert : record==null ? Muted : Accent;
+            bool targeted=record!=null && record.Monitor!=null && record.Link!=null;
+            var current=await Task.Run(delegate {
+                // A disabled device may no longer expose its PnP interface.
+                // Do not infer an active mode from the saved restore point.
+                if(targeted)
+                {
+                    try { return ScreenMode.ReadDesktop(record.Monitor,record.Link); }
+                    catch(Exception) { targeted=false; }
+                }
+                try { return ScreenMode.ReadDesktop(null,null); }
+                catch(Exception) { return new ScreenMode.Mode(); }
+            });
+            if(closed || request!=screenRead) return;
+            screen.Text=current.X==0 || current.Y==0 ? "暂不可用" :
+                current.Hz<2 ? current.X+" × "+current.Y : current.ToString();
+            screen.ToolTip=targeted ? "拉伸屏幕的当前分辨率和刷新率" : "主屏当前分辨率和刷新率";
+            if(targeted && !current.Matches(record.Target))
+            {
+                stretch.Text="待恢复";
+                stretch.Foreground=Alert;
+            }
+        }
         private bool AtRest
         {
             get { return state!=null && selected.HasValue && selected==state.Saved && Current!=null &&
@@ -230,6 +274,16 @@ namespace LocalAceSwitch
             bool warning=state==null || (diagnostic!=null && diagnostic.Warning) ||
                 (Current!=null && Current.Issues.Count>0 && !CanAssist);
             bool ace=state!=null && state.Saved==Mode.Ace;
+            Get<Border>("HomeDisplay").Visibility=quiet ? Visibility.Visible : Visibility.Collapsed;
+            time.Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
+            if(state!=null)
+            {
+                saved.Text = state.SavedName + (state.Waiting ? "已保存 · 待重启" :
+                    diagnostic.Warning ? " · 需核对" : state.Audit != null ? " · 待登录核对" :
+                    !quiet && state.Saved.HasValue ? "已生效" : "");
+                Get<TextBlock>("RunSummary").Text=quiet ? "运行正常" :
+                    "预启动驱动"+state.Driver+"　·　ACE 托盘"+state.Tray;
+            }
             Get<FrameworkElement>("Modes").Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
             bool pending=Current!=null && (Current.Issues.Count!=0 || Current.Edits.Count!=0 || state.Waiting);
             Get<FrameworkElement>("PlanLine").Visibility=pending ? Visibility.Visible : Visibility.Collapsed;
@@ -396,10 +450,6 @@ namespace LocalAceSwitch
             bool attention = diagnostic.Warning;
             Brush modeColor = attention ? Alert : CurrentTone == TrayTone.Ace ? ColorOf("#2475CC") : Accent;
             Get<Ellipse>("Signal").Fill = modeColor;
-            saved.Text = state.SavedName + (state.Waiting ? "已保存 · 待重启" :
-                attention ? " · 需核对" : state.Audit != null ? " · 待登录核对" :
-                state.Saved.HasValue ? "已生效" : "");
-            Get<TextBlock>("RunSummary").Text = "预启动驱动" + state.Driver + "　·　ACE 托盘" + state.Tray;
             saved.Foreground = attention ? Alert : Ink;
             Get<Ellipse>("StatusDot").Fill = modeColor;
             componentSummary.Text = state.Components == null ? "暂时无法确认 ACE 组件状态" : state.Components.Summary;
@@ -499,17 +549,19 @@ namespace LocalAceSwitch
                 Row(preview, "游戏自启", game ? "按单项设置" : "暂停，保留选择", Ink);
                 Row(preview, "内存完整性", "保留系统设置", Ink);
                 apply.Content = "已应用";
-                if (state.Waiting) hint.Text = "重启后核对";
+                if (state.Waiting) hint.Text = state.Audit==null ? "重启后打开工具核对" : "重启后核对";
                 SetMessage(diagnostic.Problems.Count != 0 ? diagnostic.Problems[0] + "。请打开「故障诊断」查看建议。" :
                     state.Hint ?? "选择另一种模式可预览变更。", diagnostic.Warning);
             }
             else
             {
                 count.Text = plan.Edits.Count + " 项变更";
-                hint.Text = plan.Restart ? "应用后需要重启" : "下次登录时核对";
+                hint.Text = plan.Restart ? "应用后需要重启" : state.MinimalStartup ? "下次打开工具核对" : "下次登录时核对";
                 bool compact = plan.Edits.Count > 4;
                 foreach (Edit edit in plan.Edits) ChangeRow(preview, edit,compact);
-                Row(preview, "自动核对一次", plan.Restart ? "重启登录后" : "下次登录", Muted,null,compact);
+                if(state.MinimalStartup)
+                    Row(preview, "极简启动", "打开工具核对", Muted,null,compact);
+                else Row(preview, "自动核对一次", plan.Restart ? "重启登录后" : "下次登录", Muted,null,compact);
                 apply.Content = state.LegacyDaily && selected == Mode.Daily ? "重新应用日常模式" :
                     (selected == Mode.Ace ? "应用 " : "应用") + Engine.Name(selected.Value);
                 SetMessage("无需手动退出 ACE 托盘。" + (state.HasBackup ? "原备份会保留。" : "应用前会自动备份。"), false);
@@ -588,7 +640,9 @@ namespace LocalAceSwitch
             Note(rows, "不同版本的组件可能不同。无法确认的组件保持不变，已运行的组件不会被强制停止。", false);
             if (plan.CoverageWarning) Note(rows, "部分项目无法核实，已跳过。可在「故障诊断」中查看详情。", true);
             if (plan.MissingNotice != null) Note(rows,plan.MissingNotice,false);
-            Note(rows, plan.Restart ? "保存后请手动重启电脑，再登录核对。工具不会自动重启。" :
+            Note(rows, state.MinimalStartup ?
+                (plan.Restart ? "保存后请手动重启电脑，重启后打开工具核对。" : "已开启极简启动，请在下次登录后打开工具核对。") :
+                plan.Restart ? "保存后请手动重启电脑，再登录核对。工具不会自动重启。" :
                 "部分更改可能需要重启电脑。工具不会自动重启。", true);
             var heading = Line("即将更改 " + plan.Edits.Count + " 项", Ink, true);
             heading.Margin = new Thickness(0,16,0,4);
@@ -729,6 +783,7 @@ namespace LocalAceSwitch
         private Window ChecksWindow()
         {
             var list = new StackPanel();
+            AddSupportCopy(list);
             if (state == null)
             {
                 list.Children.Add(Line("未能完成检查",Alert,true));

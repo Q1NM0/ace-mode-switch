@@ -13,8 +13,8 @@ $package = (Get-Item -LiteralPath $Msi -ErrorAction Stop).FullName
 $build = (Get-Item -LiteralPath $Source -ErrorAction Stop).FullName
 $expected = @('AceModeSwitch.exe', 'ModeLogin.exe')
 $upgradeCode = '{D233BB31-FF60-4704-84DD-BE4F4FC63878}'
-$productCode = '{28506035-0447-45FA-B8D4-E5815608314B}'
-if ($TestOnly) { $productCode = '{41C15E38-2A07-4D7D-8116-5B313B4DF9A2}' }
+$productCode = '{4C34EB84-0ADC-41DF-82C8-1C87D7B6BEB7}'
+if ($TestOnly) { $productCode = '{ACE16601-487B-4099-9B22-EDD4A291AD3F}' }
 $componentIds = @{
     'AceModeSwitch.exe' = '{E01C9DD1-3AAA-4611-904D-4C16304F996C}'
     'ModeLogin.exe' = '{82B851C3-C4FA-4FEA-843D-D1DDC31DAACA}'
@@ -185,7 +185,7 @@ try {
 Assert-Package ($productName -and $properties['ProductName'].StartsWith($productName) -and $properties['ALLUSERS'] -eq '1') 'ProductName or ALLUSERS.'
 Write-Output "PASS Property  $($properties['ProductName'])  ALLUSERS=1"
 Assert-Package ($properties['ProductCode'] -ceq $productCode -and $properties['UpgradeCode'] -ceq $upgradeCode -and
-    $properties['ProductVersion'] -ceq '4.25.0' -and $properties['ProductLanguage'] -ceq '2052' -and
+    $properties['ProductVersion'] -ceq '4.26.0' -and $properties['ProductLanguage'] -ceq '2052' -and
     $properties['REBOOT'] -ceq 'ReallySuppress' -and !$properties['ARPNOREMOVE'] -and !$properties['ARPSYSTEMCOMPONENT']) 'Product identity, reboot or removal policy.'
 Assert-Package (($launch -ccontains '1 = 0') -eq $TestOnly.IsPresent) 'Test-only build mismatch.'
 Assert-Package (($launch -ccontains 'Installed OR NOT ACE_SAME_OR_NEWER') -and
@@ -197,9 +197,9 @@ foreach ($row in $upgrade) {
     Assert-Package ($row.UpgradeCode -ceq $upgradeCode -and !$row.Language -and !$row.Remove -and
         $properties['SecureCustomProperties'].Split(';') -ccontains $row.ActionProperty) 'UpgradeCode, language, REMOVE or secure properties.'
 }
-Assert-Package (!$older[0].VersionMin -and $older[0].VersionMax -ceq '4.25.0' -and $older[0].Attributes -ceq '0' -and
-    $newer[0].VersionMin -ceq '4.25.0' -and !$newer[0].VersionMax -and $newer[0].Attributes -ceq '258') 'Unexpected related-version boundaries or flags.'
-foreach ($supported in '3.2.0','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.12.0','4.13.0','4.14.0','4.15.0','4.16.0','4.17.0','4.18.0','4.19.0','4.20.0','4.21.0','4.22.0','4.23.0','4.24.0') {
+Assert-Package (!$older[0].VersionMin -and $older[0].VersionMax -ceq '4.26.0' -and $older[0].Attributes -ceq '0' -and
+    $newer[0].VersionMin -ceq '4.26.0' -and !$newer[0].VersionMax -and $newer[0].Attributes -ceq '258') 'Unexpected related-version boundaries or flags.'
+foreach ($supported in '3.2.0','4.0.0','4.1.0','4.2.0','4.3.0','4.4.0','4.5.0','4.6.0','4.7.0','4.8.0','4.9.0','4.10.0','4.11.0','4.12.0','4.13.0','4.14.0','4.15.0','4.16.0','4.17.0','4.18.0','4.19.0','4.20.0','4.21.0','4.22.0','4.23.0','4.24.0','4.25.0') {
     Assert-Package ([version]$supported -lt [version]$older[0].VersionMax) "Unsupported upgrade source $supported."
 }
 Assert-Package ($properties['SecureCustomProperties'] -ceq 'OSMAJOR;NETRELEASE;ACE_OLDER;ACE_SAME_OR_NEWER;ACEAPPDIR;ACEDATADIR;ACEDESKTOP') 'Unexpected secure properties.'
@@ -252,7 +252,7 @@ Assert-Package ($advice.Contains('恢复原设置…') -and $advice.Contains('�
     @($events | Where-Object { $_.Dialog_ -ceq 'Maintenance' -and $_.Event -ceq 'Remove' -and $_.Argument -ceq 'ALL' -and $_.Condition -eq '1' }).Count -eq 1) 'Uninstall reminder or removal command.'
 $finish = ($controls | Where-Object Dialog_ -CEQ 'Finish').Text -join ''
 Assert-Package ($finish.Contains('确认后才会安装更新') -and $finish.Contains('首次打开时会迁移')) 'Missing migration or update notice.'
-Write-Output 'PASS Version 4.25.0, upgrade range includes 3.2, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 4.11, 4.12, 4.13, 4.14, 4.15, 4.16, 4.17, 4.18, 4.19, 4.20, 4.21, 4.22, 4.23 and 4.24, downgrade protection and consent notices'
+Write-Output 'PASS Version 4.26.0, upgrade range includes 3.2, 4.0, 4.1, 4.2, 4.3, 4.4, 4.5, 4.6, 4.7, 4.8, 4.9, 4.10, 4.11, 4.12, 4.13, 4.14, 4.15, 4.16, 4.17, 4.18, 4.19, 4.20, 4.21, 4.22, 4.23, 4.24 and 4.25, downgrade protection and consent notices'
 Assert-Package ($media.Count -eq 1 -and $media[0].DiskId -eq '1' -and
     $media[0].LastSequence -eq '2' -and $media[0].Cabinet -ceq '#payload.cab') 'Incorrect media mapping.'
 Assert-Package ($files.Count -eq 2 -and $files[0].Sequence -eq '1' -and $files[1].Sequence -eq '2' -and
@@ -278,7 +278,7 @@ foreach ($file in $files) {
     Assert-Package ((Get-LongName $file.FileName) -ceq $file.File -and
         [long]$file.FileSize -eq $sourceFile.Length -and [int]$file.Attributes -eq 16384 -and
         $file.Version -eq $sourceFile.VersionInfo.FileVersion -and
-          ($file.Version -eq '4.25.0.0' -or ($TestOnly -and $file.Version -eq '4.24.0.0'))) "Incorrect file metadata for $($file.File)."
+          ($file.Version -eq '4.26.0.0' -or ($TestOnly -and $file.Version -eq '4.25.0.0'))) "Incorrect file metadata for $($file.File)."
     $component = @($components | Where-Object { $_.Component -ceq $file.Component_ })
     Assert-Package ($component.Count -eq 1 -and $component[0].Directory_ -ceq $appId -and
         $component[0].Attributes -ceq '256' -and !$component[0].Condition -and
@@ -294,8 +294,8 @@ Assert-Package ($desktop.Count -eq 1 -and $desktop[0].ComponentId -ceq '{9039A7D
 Assert-Package ($featureComponents.Count -eq 3 -and @($featureComponents | Where-Object Feature_ -CNE 'Complete').Count -eq 0 -and
     @(Compare-Object $featureComponents.Component_ @('Application','LoginHelper','DesktopLink') -CaseSensitive).Count -eq 0) 'Incomplete feature mapping.'
 Write-Output 'PASS Directory / Component  AppFolder + DataFolder  x64'
-Assert-Package ($shortcuts.Count -eq 2 -and $shortcuts.Shortcut -ccontains 'AceStart' -and
-    $shortcuts.Shortcut -ccontains 'AceDesktop') 'Expected one Start menu link and an optional desktop link.'
+Assert-Package ($shortcuts.Count -eq 3 -and $shortcuts.Shortcut -ccontains 'AceStart' -and
+    $shortcuts.Shortcut -ccontains 'AceRestoreDisplay' -and $shortcuts.Shortcut -ccontains 'AceDesktop') 'Expected application and restore links plus optional desktop link.'
 $link = $shortcuts | Where-Object Shortcut -CEQ 'AceStart'
 Assert-Package (($link.Directory_ -ceq 'ProgramMenuFolder' -or $dirs[$link.Directory_].Directory_Parent -ceq 'ProgramMenuFolder') -and
     $link.Component_ -ceq $mainComponent -and $link.WkDir -ceq $appId -and
@@ -303,6 +303,12 @@ Assert-Package (($link.Directory_ -ceq 'ProgramMenuFolder' -or $dirs[$link.Direc
     !$link.Arguments -and $link.Description -ceq '切换日常模式和 ACE 模式' -and
     (Get-LongName $link.Name).StartsWith($productName)) 'Incorrect shortcut, target or working folder.'
 Write-Output "PASS Shortcut  $($link.Name) -> $($link.Target)"
+$link = $shortcuts | Where-Object Shortcut -CEQ 'AceRestoreDisplay'
+Assert-Package ($link.Directory_ -ceq 'ProgramMenuFolder' -and $link.Component_ -ceq $mainComponent -and
+    $link.WkDir -ceq $appId -and $link.Target -ceq '[#AceModeSwitch.exe]' -and
+    $link.Arguments -ceq '--restore-display' -and $link.Description -ceq '恢复 ACE 模式切换保存的显示设置' -and
+    (Get-LongName $link.Name) -ceq '恢复显示设置') 'Unexpected display recovery shortcut.'
+Write-Output "PASS Restore display shortcut  $($link.Name) -> $($link.Target) $($link.Arguments)"
 $link = $shortcuts | Where-Object Shortcut -CEQ 'AceDesktop'
 Assert-Package ($link.Directory_ -ceq 'DesktopFolder' -and $link.Component_ -ceq 'DesktopLink' -and
     $link.WkDir -ceq $appId -and $link.Target -ceq '[#AceModeSwitch.exe]' -and !$link.Arguments -and

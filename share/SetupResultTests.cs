@@ -62,6 +62,10 @@ internal static class SetupResultTests
     private static int Check()
     {
         const string failed = "\r\nCustomAction ChooseLocations returned actual error code 1603\r\nMainEngineThread is returning 1603";
+        var report=SetupResult.FailureReport(1603,@"SFXCA: Failed to create temporary directory. Error code 5. D:\Users\Secret\Doc\sample.log"+failed);
+        Need(report.Contains("1603") && report.Contains("临时目录") && report.Contains("5") &&
+             !report.Contains("Secret") && !report.Contains("sample.log"),"Only structured install diagnostics can be copied");
+        Need(SetupResult.FailureReport(1618,"Secret").Contains("另一项安装"),"Installer code fallback");
         string tempFailure = SetupResult.Explain(@"SFXCA: Failed to create temporary directory. Error code 5. C:\Users\SecretUser\Temp\MSIF12.tmp" + failed);
         Need(tempFailure.Contains("临时目录") && tempFailure.Contains("5") && tempFailure.Contains("权限"),"SFXCA error 5 before 1603");
         Need(!tempFailure.Contains("SecretUser") && !tempFailure.Contains("MSIF12"),"temporary path privacy");

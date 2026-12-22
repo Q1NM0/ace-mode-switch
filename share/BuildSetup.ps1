@@ -55,7 +55,7 @@ internal static class PackageInfo {
     [IO.File]::WriteAllText($metadata,$sourceText,[Text.UTF8Encoding]::new($false))
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $options = @('/nologo','/target:winexe','/platform:x64','/optimize+','/warnaserror+','/codepage:65001',
-        '/r:System.Windows.Forms.dll',"/win32icon:$root\AceSwitch.ico","/win32manifest:$PSScriptRoot\SetupLauncher.manifest",
+        '/r:System.Windows.Forms.dll','/r:System.Drawing.dll',"/win32icon:$root\AceSwitch.ico","/win32manifest:$PSScriptRoot\SetupLauncher.manifest",
         "/out:$pending","/resource:$($package.FullName),Setup.msi",$metadata,
         "$PSScriptRoot\SetupLauncher.cs","$PSScriptRoot\SetupPackage.cs","$PSScriptRoot\SetupResult.cs")
     & $compiler @options

@@ -192,6 +192,16 @@ namespace LocalAceSwitch
             }
             catch (Exception) { return new LoginCheck(ace,"无法读取本次登录的 ACE 状态。"); }
         }
+        internal static LoginCheck CheckUntilSettled(Func<LoginCheck> probe,Action wait)
+        {
+            for(int i=0;;i++)
+            {
+                var current=probe();
+                // No verification claim for a denied read. Only retry a reportable issue.
+                if(current==null || current.Message==null || i==12) return current;
+                wait();
+            }
+        }
         internal static string VerifyAtLogin(string[] args)
         {
             var item = Parse(Prefix + String.Join(" ",args));
@@ -202,14 +212,10 @@ namespace LocalAceSwitch
                 catch (AbandonedMutexException) { }
                 try
                 {
-                    LoginCheck check = null;
-                    for (int i=0; i<13; i++)
-                    {
-                        if (!Same(Current(),item.Command)) return null;
-                        check = Probe(item.Ace);
-                        if (check.Complete) break;
-                        if (i < 12) Thread.Sleep(2000);
-                    }
+                    var check=CheckUntilSettled(
+                        ()=>Same(Current(),item.Command) ? Probe(item.Ace) : null,
+                        ()=>Thread.Sleep(2000));
+                    if(check==null) return null;
                     using (var key = Registry.CurrentUser.OpenSubKey(Run,true))
                     {
                         if (key == null || !Same(key.GetValue(Name) as string,item.Command)) return null;

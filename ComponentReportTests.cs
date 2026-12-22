@@ -338,6 +338,17 @@ namespace LocalAceSwitch
                 StartupAudit.DailyCheck(report,4,true,"未知",false).Message!=null &&
                 StartupAudit.DailyCheck(report,4,true,"已停止",true).Message!=null,
                 "A denied status hid an independent startup problem");
+            int samples=0,waits=0;
+            var result=StartupAudit.CheckUntilSettled(()=>{samples++;return check;},()=>waits++);
+            Check(result==check && samples==1 && waits==0,"Permission-only login should finish after one observation");
+            var pending=StartupAudit.DailyCheck(report,4,true,"运行中",false);
+            samples=waits=0;
+            result=StartupAudit.CheckUntilSettled(()=>{samples++;return pending;},()=>waits++);
+            Check(result.Message!=null && samples==13 && waits==12,"Real warnings still need bounded retries");
+            samples=waits=0;
+            result=StartupAudit.CheckUntilSettled(()=>++samples==1 ? pending : null,()=>waits++);
+            Check(result==null && samples==2 && waits==1,"Superseded login check was not cancelled");
+            Console.WriteLine("PASS permission-only exit, real anomaly retries and replaced check cancellation");
             inventory.UnreadableStatus("AntiCheatExpert Service",false,16,4,new UnauthorizedAccessException());
             Check(StartupAudit.DailyCheck(inventory.Report(),4,true,"已停止",false).Message==null,
                 "Two disabled services should follow the same rule");

@@ -91,6 +91,26 @@ namespace LocalAceSwitch
                 throw new InvalidOperationException("所选监视器正在复制画面，请先在 Windows 中切换为扩展显示。");
             return route;
         }
+        // The home screen reports live desktop pixels, even on hardware where a
+        // stretch plan cannot be offered. Never enumerate custom modes or try one.
+        internal static Mode ReadDesktop(string monitor,string path)
+        {
+            return ReadDesktopOn(new Windows(),monitor,path);
+        }
+        internal static Mode ReadDesktopOn(Backend api,string monitor,string path)
+        {
+            lock(Gate)
+            {
+                if(monitor==null && path==null) return api.Current(null);
+                var route=Find(api,monitor);
+                if(!Same.Equals(route.Path,path)) throw new InvalidOperationException("无法核对拉伸屏幕。");
+                var current=api.Current(route.Name);
+                var after=Find(api,monitor);
+                if(!Same.Equals(after.Path,path) || !Same.Equals(after.Name,route.Name))
+                    throw new InvalidOperationException("屏幕已变化，请刷新。");
+                return current;
+            }
+        }
         private bool CanTry(Mode[] modes)
         {
             return original.Orientation==0 && modes.Any(x=>x.X>=Width && x.Y>=Height && x.Hz==original.Hz &&

@@ -22,7 +22,9 @@ namespace LocalAceSwitch
             private readonly HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             internal override string[] Names(RegistryHive hive, RegistryView view, string path)
             {
-                Check(hive == User && view == Native && path == Run, "Only the current user's Run values may be enumerated");
+                Check(hive == User && view == Native && (path == Run || path==GameStartup.Paused),
+                    "Only this account's startup preferences may be enumerated");
+                if(path==GameStartup.Paused) return new string[0];
                 return names.ToArray();
             }
             internal override Setting Read(Slot slot)
@@ -117,6 +119,17 @@ namespace LocalAceSwitch
             Check((string)store.Read(Key("Unrelated")).Data == game && store.Read(approval).Same(disabled), "Startup preferences");
             Check(store.Read(record.Slot).Same(record.After), "Encrypted backup must be unchanged");
             Check(GameStartup.LoginPathChanges(store).Edits.Count == 0, "Repeated migration");
+            var pause=new Plan(store);
+            GameStartup.Transfer(store,pause,true);
+            Baseline.CheckConflicts(store,pause);
+            Check(pause.Issues.Count==0 && pause.Edits.Count==2,"Only approved preferences should move");
+            Engine.ApplyReadBack(store,pause);
+            Check(store.Read(Key(Game)).Same(Setting.From(GameStartup.ExtraCommand(Game))) &&
+                store.Read(approval).Same(disabled) && store.Read(Key(GameStartup.China)).Data==null &&
+                store.Read(record.Slot).Same(record.After),"Windows opt-out or backup changed");
+            var repeat=new Plan(store);
+            GameStartup.Transfer(store,repeat,true);
+            Check(repeat.Edits.Count==0,"Daily migration repeated");
             var restore = Baseline.Restore(store);
             Check(restore.Issues.Count == 0 && restore.Edits.Count == 3, "Restore after migration");
             Engine.ApplyReadBack(store,restore);

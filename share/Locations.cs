@@ -110,8 +110,8 @@ namespace LocalAceSetup
         [CustomAction]
         public static ActionResult ExplainFailure(Session session)
         {
-            string text = SetupResult.Explain(SetupResult.ReadLog(session["MsiLogFileLocation"]));
-            MessageBox.Show(text, "ACE 模式切换 · 安装诊断", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            string report = SetupResult.FailureReport(0,SetupResult.ReadLog(session["MsiLogFileLocation"]));
+            SetupResult.ShowFailure(report,report);
             return ActionResult.Success;
         }
 

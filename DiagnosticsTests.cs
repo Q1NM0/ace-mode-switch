@@ -26,6 +26,17 @@ namespace LocalAceSwitch
         private static void Main()
         {
             var s = Sample(false);
+            var data=new ComponentReport.Inventory();
+            data.UnreadableStatus("AntiCheatExpert Protection",false,272,4,new UnauthorizedAccessException("SecretName"));
+            data.Service(@"D:\Users\SecretName",false,null);
+            s.Components=data.Report();
+            s.Components.Detail=s.Components.Discovery=s.Duplicates.Summary=s.Tray="SecretName";
+            s.Daily.Issues.Add(@"D:\Users\SecretName");
+            string report=Diagnostics.SupportReport(s,false,false);
+            Check(report.Contains("AntiCheatExpert Protection") && report.Contains("拒绝访问") &&
+                !report.Contains("SecretName") && !report.Contains("D:\\"),"Runtime report privacy");
+            Check(Diagnostics.SupportReport(null,false,true).Contains("未能完成检查"),"Unavailable snapshot");
+            s=Sample(false);
             Check(Diagnostics.Review(s,true).Tone == TrayTone.Daily,"daily color");
             s.Daily.InactiveMissing = new[]{"old1","old2","old3","old4"};
             Check(!Diagnostics.Review(s,true).Warning,"stale registrations must not warn");

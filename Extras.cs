@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{28506035-0447-45FA-B8D4-E5815608314B}";
+        private const string ProductId = "{4C34EB84-0ADC-41DF-82C8-1C87D7B6BEB7}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -531,13 +531,46 @@ namespace LocalAceSwitch
             return page;
         }
 
+        private void AddSupportCopy(StackPanel list)
+        {
+            string report=Diagnostics.SupportReport(state,savedDisplay!=null,displayProblem!=null);
+            var row=new DockPanel { Margin=new Thickness(0,0,0,12) };
+            var status=Line("仅复制状态与原因，排除路径和账户信息。",Muted);
+            var copyReport=Command("复制脱敏报告",delegate {
+                try
+                {
+                    Clipboard.SetText(report);
+                    status.Foreground=Accent;
+                    status.Text="已复制，可粘贴给协助排查的人。";
+                }
+                catch(Exception) { status.Foreground=Alert; status.Text="剪贴板暂时不可用，请重试。"; }
+            });
+            copyReport.Name="CopySafeReport";
+            copyReport.ToolTip=report;
+            copyReport.Margin=new Thickness(0,0,12,0);
+            DockPanel.SetDock(copyReport,Dock.Left);
+            row.Children.Add(copyReport); row.Children.Add(status); list.Children.Add(row);
+        }
         private async Task Maintenance()
         {
             if (busy || state == null) return;
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.25　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.26　·　升级时可分别选择程序和数据的位置。",items,null);
+            var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
+                IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
+                Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };
+            items.Children.Add(minimal);
+            Note(items,"开启后，切换模式不再安排登录核对，日常模式下工具不随登录启动。重启后请自行打开工具核对。ACE 模式仍按选择启动游戏。",false);
+            var saveStartup=Command("保存启动设置",delegate { action="startup"; panel.Close(); });
+            saveStartup.Margin=new Thickness(0,8,0,0);
+            saveStartup.Visibility=Visibility.Collapsed;
+            minimal.Click+=delegate {
+                saveStartup.Visibility=minimal.IsChecked==state.MinimalStartup ? Visibility.Collapsed : Visibility.Visible;
+            };
+            items.Children.Add(saveStartup);
+            items.Children.Add(new Border { Height=1, Background=Divider, Margin=new Thickness(0,16,0,14) });
             items.Children.Add(Line("默认不在后台常驻",Ink,true));
             Note(items,"点 × 或「退出工具」会完全退出，已保存的模式继续生效。最小化会留在任务栏。",false);
             var hide = Command("本次收至托盘",delegate { action = "tray"; panel.Close(); });
@@ -583,6 +616,27 @@ namespace LocalAceSwitch
             items.Children.Add(uninstall);
             panel.ShowDialog();
             if (action == "") return;
+            if (action == "startup")
+            {
+                bool enabled=minimal.IsChecked==true;
+                applying=true;
+                SetBusy(true);
+                string result;
+                try
+                {
+                    await Task.Run(()=>Engine.SetMinimalStartup(enabled));
+                    result=enabled ? "已开启极简启动。切换后请自行打开工具核对。" :
+                        "已关闭极简启动。下次切换后会随登录核对。";
+                }
+                catch(Exception e)
+                {
+                    result="未能保存启动设置。"+e.Message;
+                    if(!closed) MessageBox.Show(Window,result,"极简启动",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+                finally { applying=false; }
+                if(!closed) await RefreshView(result);
+                return;
+            }
             if (action == "tray") { ToTray(); return; }
             if (action == "restore") { await RestoreOriginal(); return; }
             if (action == "discard")

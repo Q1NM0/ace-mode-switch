@@ -116,6 +116,19 @@ internal static class CheckInstalledUI
         Require(!String.IsNullOrWhiteSpace(((TextBlock)window.FindName("Saved")).Text),
             "Missing saved state");
     }
+    private static void CheckHomeScreen(Window window)
+    {
+        var resolution=window.FindName("HomeResolution") as TextBlock;
+        var stretch=window.FindName("HomeStretch") as TextBlock;
+        Require(resolution!=null && stretch!=null,"Missing desktop summary");
+        Until(()=>resolution.Text!="正在读取…");
+        window.UpdateLayout();
+        Require(resolution.IsVisible && stretch.IsVisible && !String.IsNullOrWhiteSpace(stretch.Text) &&
+            (resolution.Text.Contains(" × ") || resolution.Text=="暂不可用"),"Home screen state missing");
+        Require(ShowsText(window,"4:3 拉伸") && ShowsText(window,"运行正常") &&
+            !((TextBlock)window.FindName("RunSummary")).Text.Contains("驱动"),"Technical summary on normal home");
+        Require(resolution.ActualHeight<=30 && stretch.ActualHeight<=30,"Home readout wrapped unexpectedly");
+    }
     private static void ToggleDetails(Window window, bool expand)
     {
         CheckDetails(window,!expand);
@@ -338,6 +351,8 @@ internal static class CheckInstalledUI
         Put(snapshot,"LegacyDaily",true);
         Put(snapshot,"HasPause",false);
         Put(snapshot,"Audit",null);
+        Put(snapshot,"LocalRestart",null);
+        bool minimal=(bool)Field(snapshot,"MinimalStartup");
         Put(ui,"selected",null);
         type.GetMethod("Display",Private).Invoke(ui,new[]{snapshot});
         type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
@@ -352,6 +367,13 @@ internal static class CheckInstalledUI
         Require(((FrameworkElement)preview.Children[1]).ActualHeight > 42, "Long component name should wrap");
         Capture(window,prefix + "-legacy",1);
         VerifyLastRow(preview);
+        Put(snapshot,"MinimalStartup",true);
+        type.GetMethod("ShowPreview",Private).Invoke(ui,null);
+        window.UpdateLayout();
+        Require(ShowsText(preview,"打开工具核对") && !ShowsText(preview,"自动核对一次"),
+            "Minimal startup must not promise a login audit");
+        Put(snapshot,"MinimalStartup",minimal);
+        type.GetMethod("ShowPreview",Private).Invoke(ui,null);
         ToggleDetails(window,false);
         ExitChoices(ui,window,prefix);
         var review = (Window)type.GetMethod("ApplyWindow",Private).Invoke(ui,new[]{Field(ui,"selected"),plan});
@@ -384,6 +406,15 @@ internal static class CheckInstalledUI
         ToggleDetails(window,true);
         ToggleDetails(window,false);
         Put(snapshot,"Audit",null);
+        Put(snapshot,"MinimalStartup",true);
+        Put(snapshot,"LocalRestart",audit);
+        type.GetMethod("Display",Private).Invoke(ui,new[]{snapshot});
+        type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
+        window.UpdateLayout();
+        Require(((Button)window.FindName("Restart")).IsVisible && ShowsText(window,"重启后打开工具核对"),
+            "Minimal startup must retain restart instructions without an audit");
+        Put(snapshot,"LocalRestart",null);
+        Put(snapshot,"MinimalStartup",minimal);
         type.GetMethod("Display",Private).Invoke(ui,new[]{snapshot});
         type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{false});
         Require(!((Button)window.FindName("Restart")).IsVisible, "Stale restart action");
@@ -419,7 +450,8 @@ internal static class CheckInstalledUI
         {
             present.Invoke(ui,new object[]{record,null});
             Pump();
-            Require(undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
+            var stretch=(TextBlock)main.FindName("HomeStretch");
+            Require(stretch.Text=="已保留" && undo.IsVisible && undo.IsEnabled && banner.IsVisible &&
                 (string)undo.Content=="恢复显示设置" && ShowsText(main,"已保留拉伸"),"Recovery action hidden");
             Capture(main,prefix+"-retained",1);
             var daily=Enum.Parse(type.Assembly.GetType("LocalAceSwitch.Mode",true),"Daily");
@@ -444,9 +476,9 @@ internal static class CheckInstalledUI
                 Require(ShowsText(popup,"1920 × 1080") && ShowsText(popup,"已保留拉伸"),"Target missing");
             });
             present.Invoke(ui,new object[]{null,"Unavailable"});
-            Require((string)undo.Content=="查看原因","Unreadable record");
+            Require((string)undo.Content=="查看原因" && stretch.Text=="需核对","Unreadable record");
             present.Invoke(ui,new object[]{null,null});
-            Require(!banner.IsVisible,"Empty recovery action visible");
+            Require(!banner.IsVisible && stretch.Text=="未开启","Empty recovery action visible");
         }
         finally { type.GetMethod("RefreshDisplayRecord",Private).Invoke(ui,null); }
         Console.WriteLine("PASS one-click recovery banner, details, invalid and cleared state (no display writes)");
@@ -632,13 +664,13 @@ internal static class CheckInstalledUI
         for (int i=0; i<VisualTreeHelper.GetChildrenCount(visual); i++)
             foreach (var child in VerifyActions(VisualTreeHelper.GetChild(visual,i))) yield return child;
     }
-    private static Button FindTemporaryTrayAction(DependencyObject node)
+    private static T FindCommand<T>(DependencyObject node,string caption) where T:ContentControl
     {
-        var button = node as Button;
-        if (button != null && (string)(button.Content as string) == "本次收至托盘") return button;
+        var control = node as T;
+        if (control != null && (control.Content as string) == caption) return control;
         for (int i=0; i<VisualTreeHelper.GetChildrenCount(node); i++)
         {
-            var found = FindTemporaryTrayAction(VisualTreeHelper.GetChild(node,i));
+            var found = FindCommand<T>(VisualTreeHelper.GetChild(node,i),caption);
             if (found != null) return found;
         }
         return null;
@@ -656,7 +688,24 @@ internal static class CheckInstalledUI
                 try
                 {
                     panel.UpdateLayout();
-                    var hide = FindTemporaryTrayAction(panel);
+                    var minimal=FindCommand<CheckBox>(panel,"极简启动");
+                    var save=FindCommand<Button>(panel,"保存启动设置");
+                    bool selected=(bool)Field(Field(ui,"state"),"MinimalStartup");
+                    Require(minimal!=null && minimal.IsVisible && minimal.IsChecked==selected &&
+                        save!=null && !save.IsVisible,"Minimal startup value or save action missing");
+                    if (minimal.IsEnabled)
+                    {
+                        minimal.IsChecked=!selected;
+                        minimal.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        panel.UpdateLayout();
+                        Require(save.IsVisible && save.IsEnabled,"No explicit save for a pending preference");
+                        minimal.IsChecked=selected;
+                        minimal.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        panel.UpdateLayout();
+                        Require(!save.IsVisible && selected==(bool)Field(Field(ui,"state"),"MinimalStartup"),
+                            "Toggling the preference saved it without confirmation");
+                    }
+                    var hide = FindCommand<Button>(panel,"本次收至托盘");
                     Require(hide != null && hide.IsEnabled && ShowsText(panel,"默认不在后台常驻"),"Temporary tray action missing");
                     Capture(panel,prefix+"-settings",1);
                     hide.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -675,7 +724,7 @@ internal static class CheckInstalledUI
         ui.GetType().GetMethod("ShowExisting",Private).Invoke(ui,null);
         Until(()=>main.IsVisible && !(bool)Field(ui,"busy"));
         Require(Field(ui,"tray")==null && Field(ui,"icon")==null,"Icon survived restoring the main window");
-        Console.WriteLine("PASS settings > temporary tray > restore; no persistent tray icon");
+        Console.WriteLine("PASS minimal startup setting (no save), temporary tray and restore, no persistent tray icon");
     }
     private static int Run(string[] args)
     {
@@ -713,6 +762,7 @@ internal static class CheckInstalledUI
                 Require(quick!=null && quick.IsVisible && quick.IsEnabled && !feedback.IsVisible &&
                     !((FrameworkElement)window.FindName("Modes")).IsVisible &&
                     (string)quick.Content==(daily.IsChecked==true?"切换到 ACE 模式":"切换到日常模式"),"One correct next action");
+                CheckHomeScreen(window);
                 Capture(window,prefix+"-home",1);
                 type.GetMethod("SetBusy",Private).Invoke(ui,new object[]{true});
                 Require(!quick.IsEnabled,"Cannot switch mode while the display dialog is open");
@@ -769,6 +819,9 @@ internal static class CheckInstalledUI
             Require(((Button)window.FindName("Inspect")).IsEnabled && ((Button)window.FindName("Restore")).IsEnabled, "Inspect / empty backup state");
             PreviewWindow((Window)type.GetMethod("ChecksWindow",Private).Invoke(ui,null),prefix + "-checks",delegate(Window dialog)
             {
+                var safe=FindCommand<Button>(dialog,"复制脱敏报告");
+                Require(safe!=null && safe.IsVisible && safe.IsEnabled &&
+                    !String.IsNullOrWhiteSpace(safe.ToolTip as string),"Missing redacted diagnostic report");
                 Require(ShowsText(dialog,"配置读取权限") && ShowsText(dialog,"故障诊断"),"Missing diagnostic section");
                 Require(!String.IsNullOrWhiteSpace(detail) && ShowsText(dialog,detail) && ShowsText(dialog,summaryText),
                     "Environment details incomplete");

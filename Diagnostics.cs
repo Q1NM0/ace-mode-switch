@@ -14,6 +14,39 @@ namespace LocalAceSwitch
         internal readonly List<string> Problems = new List<string>();
         internal readonly List<string> Advice = new List<string>();
         internal bool PermissionIssue;
+        // Build from a small set of facts. The ordinary report, raw errors and
+        // duplicate evidence can contain paths, account names or local commands.
+        internal static string SupportReport(Snapshot s,bool retained,bool recordError)
+        {
+            var lines=new List<string> { "ACE 模式切换 "+typeof(Diagnostics).Assembly.GetName().Version.ToString(3)+"　故障诊断" };
+            lines.Add("显示恢复　"+(recordError ? "记录无法读取" : retained ? "有待恢复记录" : "无待恢复记录"));
+            if(s==null) lines.Add("未能完成检查，请核对数据盘、访问权限和安装位置。");
+            else
+            {
+                lines.Add("配置　"+(s.Saved==Mode.Daily ? "日常模式" : s.Saved==Mode.Ace ? "ACE 模式" : "未匹配预设")+
+                    (s.Waiting ? "，待重启" : ""));
+                lines.Add("预启动驱动　"+(!s.DriverFile ? "文件缺失或不可读" :
+                    s.Driver=="运行中" || s.Driver=="已停止" ? s.Driver : "状态未知"));
+                lines.Add("ACE 托盘　"+(!s.TrayFile ? "文件缺失或不可读" :
+                    s.Tray=="运行中" || s.Tray=="未运行" ? s.Tray : "状态未知"));
+                if(!s.Helper) lines.Add("登录助手缺失或不可读");
+                if(s.AccessDenied || s.UnreadableFiles.Count!=0) lines.Add("配置或文件读取受限");
+                if(s.Duplicates!=null && s.Duplicates.Warning) lines.Add("安装记录需复核");
+                var c=s.Components;
+                if(c==null) lines.Add("组件状态不可用");
+                else
+                {
+                    lines.Add("识别规则 R"+c.RuleRevision+"　"+(c.Busy ? "有活动项" : "未发现活动")+
+                        (c.Unknown ? "，部分状态未知" : ""));
+                    if(c.ServiceAccessDenied) lines.Add("服务或驱动查询被拒绝");
+                    if(!String.IsNullOrEmpty(c.SupportDetails)) lines.Add(c.SupportDetails);
+                }
+                if(s.Daily.CoverageWarning) lines.Add("组件登记检查未通过");
+                lines.Add("缺失且已停止 "+s.Daily.InactiveMissing.Length+" 项，残留登记 "+s.Daily.ResidualMissing.Length+" 项");
+                lines.Add("待检查项目　日常 "+s.Daily.Issues.Count+" 项，ACE "+s.Ace.Issues.Count+" 项");
+            }
+            return String.Join("\r\n",lines);
+        }
         internal static bool OnlyOccupied(Plan plan)
         {
             return plan.Issues.Count == 1 && plan.Issues[0] == Engine.Occupied;
