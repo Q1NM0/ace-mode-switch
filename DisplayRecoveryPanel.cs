@@ -29,7 +29,7 @@ namespace LocalAceSwitch
             Get<TextBlock>("RetainedSummary").Text=problem!=null ? "上次的拉伸恢复记录需要核对" :
                 record!=null ?  "正在核对拉伸    原设置 "+record.Original : "";
             Get<Button>("UndoStretch").Content=problem!=null ? "查看原因" : "恢复显示设置";
-            Get<Button>("Stretch").Content=found ? "拉伸与恢复" : "4:3 拉伸";
+            Get<Button>("Stretch").Content=found ? "拉伸与恢复" : "游戏拉伸";
             SizeHome();
         }
         private bool CanMoveDisplayData(Window owner)

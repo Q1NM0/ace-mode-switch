@@ -222,7 +222,7 @@ internal static class GameListTests
         var choice=Activator.CreateInstance(type,true);
         Set(choice,"Screens",Array.CreateInstance(Model("MonitorItem"),0));
         Set(choice,"Previous",new string[0]);
-        var view=(Window)Model("ModeWindow").GetMethod("SchemeWindow",Members).Invoke(ui,new object[]{choice,games,null});
+        var view=(Window)Model("ModeWindow").GetMethod("SchemeWindow",Members).Invoke(ui,new object[]{choice,games});
         view.ShowInTaskbar=false;
         view.ShowActivated=false;
         view.Opacity=0;
@@ -261,13 +261,21 @@ internal static class GameListTests
         Set(record,"Target",target);
         var caption=Model("ModeWindow").GetMethod("DisplaySchemeCaption",Static);
         Check((string)caption.Invoke(null,new object[]{null})=="原生显示" &&
-            (string)caption.Invoke(null,new[]{record})=="游戏拉伸","Empty or legacy scheme label");
+            (string)caption.Invoke(null,new[]{record})=="自定义拉伸","Empty or legacy scheme label");
         Set(record,"Scheme","星河");
-        Check((string)caption.Invoke(null,new[]{record})=="星河 4:3","Wrong scheme label");
-        string next="none";
-        Action<string> choose=value=>next=value;
+        Check((string)caption.Invoke(null,new[]{record})=="星河 · 自定义","1568x1080 is not standard 4:3");
+        Set(target,"X",1440u);Set(record,"Target",target);
+        Check((string)caption.Invoke(null,new[]{record})=="星河 · 4:3","1440x1080 must be labelled 4:3");
+        var change=Activator.CreateInstance(Model("ModeWindow").GetNestedType("SchemeChange",BindingFlags.NonPublic),true);
+        var modes=Array.CreateInstance(original.GetType(),2);
+        modes.SetValue(target,0);
+        Set(target,"X",1568u);Set(target,"Hz",120u);
+        modes.SetValue(target,1);
+        Set(change,"Modes",modes);
+        Func<object> next=()=>change.GetType().GetField("Next",Members).GetValue(change);
+        Func<string> game=()=>(string)next().GetType().GetField("Game",Members).GetValue(next());
         var view=(Window)Model("ModeWindow").GetMethod("RestoreSchemeWindow",Members).Invoke(ui,
-            new object[]{record,games,choose});
+            new object[]{record,games,change});
         view.ShowInTaskbar=view.ShowActivated=false;
         view.Opacity=0;
         view.WindowStartupLocation=WindowStartupLocation.Manual;
@@ -277,16 +285,25 @@ internal static class GameListTests
         {
             Layout(view);
             var picker=Find<ComboBox>(view,"SchemePicker");
-            Check(picker.SelectedIndex==0 && picker.Items.Count==4 && next==null &&
+            Check(picker.SelectedIndex==0 && picker.Items.Count==4 && next()==null &&
                 ((ComboBoxItem)picker.SelectedItem).Content.ToString().Contains("1920 × 1080"),
                 "No native restoration preview");
             picker.SelectedIndex=1;
-            Check(next=="china","Switch to another game after restoration");
+            Check(Elements(view).OfType<Button>().Any(b=>Object.Equals(b.Content,"切换拉伸")) &&
+                Elements(view).OfType<ComboBox>().Any(c=>c.Name=="StretchResolution"),
+                "Should choose replacement resolution and confirm on one sheet");
+            var apply=Elements(view).OfType<Button>().Single(b=>Object.Equals(b.Content,"切换拉伸"));
+            Check(game()=="china" && !apply.IsEnabled && Find<CheckBox>(view,"OnlyThisTime").IsChecked==true &&
+                Find<TextBlock>(view,"RateWarning").Text.Contains("降至 120 Hz"),"Manual scaling or lower-rate warning omitted");
+            Find<CheckBox>(view,"SwitchScaleApproval").IsChecked=true;
+            Check(apply.IsEnabled,"Manual scaling acknowledgement");
+            Find<ComboBox>(view,"StretchResolution").SelectedIndex=0;
+            Check(Find<TextBlock>(view,"RateWarning").Visibility==Visibility.Collapsed,"Stale refresh warning");
             picker.SelectedIndex=3;
-            Check(next=="","Custom selection");
+            Check(game()==null && !apply.IsEnabled,"Custom selection must reset manual confirmation");
             picker.SelectedIndex=0;
-            Check(next==null,"Return to original selection");
-            Console.WriteLine("PASS native recovery, custom and game selection previews without changing screens");
+            Check(next()==null && apply.IsEnabled,"Return to original selection");
+            Console.WriteLine("PASS single-confirmation scheme change, native restoration, scaling consent and refresh warning");
         }
         finally {view.Close();}
     }

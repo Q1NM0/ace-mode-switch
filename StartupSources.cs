@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -12,14 +13,63 @@ using Microsoft.Win32;
 
 namespace LocalAceSwitch
 {
+    internal enum StartupManager { Logins, Tasks, PersonalFolder, CommonFolder }
+
+    // Local evidence only. Discovered names never enter the launch command, logs or reports.
+    internal sealed class StartupSource
+    {
+        internal readonly string Type, Name;
+        internal readonly StartupManager Manager;
+        internal StartupSource(StartupManager manager,string type,string name)
+        {
+            Manager=manager;
+            Type=type;
+            var clean=new StringBuilder();
+            foreach(char c in name ?? "")
+            {
+                if(clean.Length>=256) { clean.Append('…'); break; }
+                var kind=Char.GetUnicodeCategory(c);
+                if(kind==UnicodeCategory.Format || kind==UnicodeCategory.Control ||
+                    kind==UnicodeCategory.LineSeparator || kind==UnicodeCategory.ParagraphSeparator) continue;
+                clean.Append(c);
+            }
+            Name=clean.ToString().Trim();
+            if(Name.Length==0) Name="未命名";
+        }
+        internal static ProcessStartInfo Management(StartupManager manager)
+        {
+            string system=Environment.SystemDirectory;
+            string utility,args;
+            switch(manager)
+            {
+                case StartupManager.Logins:
+                    utility=Path.Combine(system,"Taskmgr.exe");
+                    args="/startup";
+                    break;
+                case StartupManager.Tasks:
+                    utility=Path.Combine(system,"mmc.exe");
+                    args="\""+Path.Combine(system,"taskschd.msc")+"\"";
+                    break;
+                case StartupManager.PersonalFolder:
+                case StartupManager.CommonFolder:
+                    utility=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+                    args=manager==StartupManager.CommonFolder ? "\"shell:common startup\"" : "shell:startup";
+                    break;
+                default: throw new ArgumentOutOfRangeException("manager");
+            }
+            if(!Path.IsPathRooted(utility)) throw new InvalidOperationException();
+            return new ProcessStartInfo(utility,args) { UseShellExecute=false, WorkingDirectory=system };
+        }
+    }
+
     // Advisory only. Match a direct target against a launcher already found by
     // the game catalog. Never interpret arguments, resolve scripts or edit entries.
     internal sealed class StartupSources
     {
         private static readonly StringComparer Same=StringComparer.OrdinalIgnoreCase;
         private readonly string account,sid;
-        private readonly Dictionary<string,Dictionary<string,string>> entries=
-            new Dictionary<string,Dictionary<string,string>>(Same);
+        private readonly Dictionary<string,Dictionary<string,StartupSource>> entries=
+            new Dictionary<string,Dictionary<string,StartupSource>>(Same);
         internal StartupSources(string account,string sid)
         {
             this.account=account; this.sid=sid;
@@ -30,16 +80,16 @@ namespace LocalAceSwitch
                 (account.StartsWith(Environment.MachineName+"\\",StringComparison.OrdinalIgnoreCase) &&
                     Same.Equals(value,account.Substring(account.IndexOf('\\')+1))));
         }
-        private void Add(string id,string path,string label)
+        private void Add(string id,string path,StartupSource source)
         {
             if(String.IsNullOrWhiteSpace(path) || path.Length>1024) return;
             path=Environment.ExpandEnvironmentVariables(path.Trim().Trim('"')).Replace('/','\\');
             if(path.Length<7 || !Char.IsLetter(path[0]) || path[1]!=':' || path[2]!='\\' || path.IndexOf(':',2)>=0 ||
                 !path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || path.IndexOfAny(Path.GetInvalidPathChars())>=0) return;
             if(Same.Equals(Path.GetFileName(path),"ModeLogin.exe") || Same.Equals(Path.GetFileName(path),"AceModeSwitch.exe")) return;
-            Dictionary<string,string> found;
-            if(!entries.TryGetValue(path,out found)) entries.Add(path,found=new Dictionary<string,string>(Same));
-            if(!found.ContainsKey(id)) found.Add(id,label);
+            Dictionary<string,StartupSource> found;
+            if(!entries.TryGetValue(path,out found)) entries.Add(path,found=new Dictionary<string,StartupSource>(Same));
+            if(!found.ContainsKey(id)) found.Add(id,source);
         }
         internal void TaskEntry(string id,string target,bool enabled,string trigger,bool active,string user,string principal)
         {
@@ -49,19 +99,22 @@ namespace LocalAceSwitch
             bool system=Same.Equals(principal,"SYSTEM") || Same.Equals(principal,@"NT AUTHORITY\SYSTEM") ||
                 Same.Equals(principal,"S-1-5-18");
             if(!Mine(principal) && !system) return;
-            Add("task:"+id,target,(system?"系统":"")+(boot?"开机任务":"登录任务"));
+            Add("task:"+id,target,new StartupSource(StartupManager.Tasks,
+                (system?"系统":"")+(boot?"开机任务":"登录任务"),id));
         }
         internal void Apply(StartupOption option)
         {
             if(option.Game==null || option.Game.Launcher==null) return;
-            var sources=new Dictionary<string,string>(Same);
+            var sources=new Dictionary<string,StartupSource>(Same);
             foreach(string path in new[]{option.Game.Launcher,option.Game.TrayLauncher})
             {
-                Dictionary<string,string> matches;
+                Dictionary<string,StartupSource> matches;
                 if(path==null || !entries.TryGetValue(path,out matches)) continue;
-                foreach(var pair in matches) sources[pair.Key]=pair.Value;
+                foreach(var pair in matches) if(!sources.ContainsKey(pair.Key)) sources.Add(pair.Key,pair.Value);
             }
-            option.OtherSources=sources.Values.ToArray();
+            option.Sources.RemoveAll(x=>x.Manager!=StartupManager.Logins);
+            option.Sources.AddRange(sources.Values);
+            option.OtherSources=sources.Values.Select(x=>x.Type).ToArray();
         }
         private static bool Approved(object marker)
         {
@@ -71,9 +124,11 @@ namespace LocalAceSwitch
             var flag=BitConverter.ToInt32(b,0);
             return flag==2 || flag==6;
         }
-        internal void LinkEntry(string link,string target,object personal,object common)
+        internal void LinkEntry(string link,string target,object personal,object common,bool all=false)
         {
-            if(Approved(personal) && Approved(common)) Add("link:"+link,target,"启动文件夹");
+            if(Approved(personal) && Approved(common)) Add("link:"+link,target,new StartupSource(
+                all ? StartupManager.CommonFolder : StartupManager.PersonalFolder,
+                all ? "公共启动文件夹" : "个人启动文件夹",Path.GetFileName(link)));
         }
         internal static bool InWindow(string start,string end,DateTimeOffset now)
         {
@@ -180,7 +235,7 @@ namespace LocalAceSwitch
                     string name=Path.GetFileName(file);
                     object personal=user==null ? null : user.GetValue(name);
                     object global=machine==null ? null : machine.GetValue(name);
-                    if(Approved(personal) && Approved(global)) LinkEntry(file,ReadLink(file),personal,global);
+                    if(Approved(personal) && Approved(global)) LinkEntry(file,ReadLink(file),personal,global,all);
                 }
                 catch(Exception) { partial=true; }
             }

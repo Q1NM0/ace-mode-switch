@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="ACE 模式切换" Width="598" Height="302" MinWidth="554" MinHeight="302"
+        Title="ACE 模式切换" Width="598" Height="322" MinWidth="554" MinHeight="322"
         Background="White" FontFamily="Microsoft YaHei UI" FontSize="14" Foreground="#172D3C"
         WindowStartupLocation="CenterScreen" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <Window.Resources>
@@ -210,8 +210,8 @@
           </Canvas>
         </Border>
         <TextBlock Text="ACE 模式切换" VerticalAlignment="Center" FontSize="17" FontWeight="Bold" Margin="10,0,0,0"/>
-        <TextBlock Text="v4.30" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
-        <Button x:Name="More" DockPanel.Dock="Right" Style="{StaticResource Link}" AutomationProperties.Name="更多" ToolTip="4:3 拉伸、游戏自启、备份、诊断与设置">
+        <TextBlock Text="v4.31" VerticalAlignment="Center" FontSize="13" FontFamily="Segoe UI" Margin="8,2,0,0" Foreground="{StaticResource Muted}"/>
+        <Button x:Name="More" DockPanel.Dock="Right" Style="{StaticResource Link}" AutomationProperties.Name="更多" ToolTip="游戏拉伸、游戏自启、备份、诊断与设置">
           <StackPanel Orientation="Horizontal">
             <Path x:Name="MoreGear" Style="{StaticResource Icon}" Stroke="#596D7E" Width="18" Height="18" Margin="0,0,6,0"
                   VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5" StrokeThickness="1.5" Stretch="Uniform"
@@ -233,7 +233,7 @@
       <StackPanel MaxWidth="900" VerticalAlignment="Top">
         <Border x:Name="ToolRow" Visibility="Collapsed" Background="#F4F7F9" Padding="15,6" BorderThickness="0,0,0,1" BorderBrush="{StaticResource Hairline}">
           <WrapPanel HorizontalAlignment="Center">
-        <Button x:Name="Stretch" Style="{StaticResource Link}" Content="4:3 拉伸" ToolTip="按需临时切换监视器，可选择打开国服无畏契约"/>
+        <Button x:Name="Stretch" Style="{StaticResource Link}" Content="游戏拉伸" ToolTip="按需临时切换监视器，可选择打开国服无畏契约"/>
         <Button x:Name="Games" Style="{StaticResource Link}" Content="游戏自启"/>
         <Button x:Name="Backups" Style="{StaticResource Link}" Content="备份中心"/>
         <Button x:Name="Inspect" Style="{StaticResource Link}" AutomationProperties.Name="故障诊断" ToolTip="重新检查配置、文件和权限，查看处理建议">
@@ -254,7 +254,7 @@
         </Border>
         <StackPanel Margin="26,0,26,0">
         <DockPanel x:Name="Hero" Margin="0,22,0,4" LastChildFill="True">
-          <Border x:Name="Emblem" Height="60" Width="60" CornerRadius="20" Background="#ECF9F6" VerticalAlignment="Center" Margin="0,0,16,0">
+          <Border x:Name="Emblem" Height="52" Width="52" CornerRadius="16" Background="#ECF9F6" VerticalAlignment="Center" Margin="0,0,14,0">
             <Grid>
               <Viewbox Width="36" Height="36">
                 <Canvas Width="24" Height="24">
@@ -263,44 +263,41 @@
               </Viewbox>
             </Grid>
           </Border>
-          <Border x:Name="HomeDisplay" DockPanel.Dock="Right" Visibility="Collapsed" VerticalAlignment="Center"
-                  BorderBrush="{StaticResource Hairline}" BorderThickness="1,0,0,0" Padding="20,1,0,1" Width="255">
-            <StackPanel>
-              <DockPanel>
-                <TextBlock Text="显示方案" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
-                <Button x:Name="HomeScheme" MinHeight="33" Padding="10,4" HorizontalContentAlignment="Stretch"
-                        AutomationProperties.Name="选择显示方案" ToolTip="选择游戏拉伸或恢复原生显示，不切换模式">
-                  <Grid Width="132">
-                    <Path HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Icon}" Stroke="#596D7E"
-                          StrokeThickness="1.5" Data="M0,0 L5,5 10,0"/>
-                    <TextBlock x:Name="HomeStretch" Margin="0,0,16,0" TextTrimming="CharacterEllipsis"
-                               FontWeight="SemiBold" Text="正在核对" VerticalAlignment="Center"/>
-                  </Grid>
-                </Button>
-              </DockPanel>
-              <DockPanel Margin="0,8,0,0">
-                <TextBlock Text="分辨率" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="HomeResolution" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="正在读取…"/>
-              </DockPanel>
-              <DockPanel Margin="0,6,0,0">
-                <TextBlock Text="刷新率" Width="76" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
-                <TextBlock x:Name="HomeRate" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" Text="正在读取…"/>
-              </DockPanel>
-            </StackPanel>
-          </Border>
+          <DockPanel x:Name="HomeStatus" DockPanel.Dock="Right" VerticalAlignment="Center" MaxWidth="250" Margin="12,0,0,0">
+            <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#8FA5B1" Margin="0,2,8,0"/>
+            <TextBlock x:Name="RunSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Text="正在检查运行状态…"/>
+          </DockPanel>
           <StackPanel VerticalAlignment="Center">
-            <TextBlock x:Name="Saved" Text="正在读取配置…" FontSize="25" FontWeight="Bold" TextWrapping="Wrap"/>
-            <DockPanel Margin="1,7,0,0">
-              <Ellipse x:Name="StatusDot" Width="8" Height="8" Fill="#8FA5B1" Margin="0,2,8,0"/>
-              <TextBlock x:Name="RunSummary" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Text="正在检查运行状态…"/>
-            </DockPanel>
-            <StackPanel Orientation="Horizontal" Margin="1,5,0,0" Visibility="{Binding Visibility,ElementName=HomeDisplay}"
+            <TextBlock x:Name="Saved" Text="正在读取配置…" FontSize="23" FontWeight="Bold" TextWrapping="Wrap"/>
+            <StackPanel Orientation="Horizontal" Margin="1,3,0,0" Visibility="{Binding Visibility,ElementName=HomeDisplay}"
                         ToolTip="可在更多 → 设置中修改登录核对选项">
               <TextBlock Text="极简启动" Foreground="{StaticResource Muted}" FontSize="13"/>
-              <TextBlock x:Name="HomeMinimal" Margin="8,0,0,0" FontSize="13" Text="正在核对"/>
+              <TextBlock x:Name="HomeMinimal" Margin="6,0,0,0" FontSize="13" Text="正在核对"/>
             </StackPanel>
           </StackPanel>
         </DockPanel>
+        <Border x:Name="HomeDisplay" Visibility="Collapsed" Margin="1,10,0,10">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="228"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Text="显示方案" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+            <Button x:Name="HomeScheme" Grid.Column="1" MinHeight="36" Padding="11,4" HorizontalContentAlignment="Stretch"
+                    AutomationProperties.Name="选择显示方案" ToolTip="选择游戏拉伸或恢复原生显示，不切换模式">
+              <Grid Width="200">
+                <Path HorizontalAlignment="Right" VerticalAlignment="Center" Style="{StaticResource Icon}" Stroke="#596D7E"
+                      StrokeThickness="1.5" Data="M0,0 L5,5 10,0"/>
+                <TextBlock x:Name="HomeStretch" Margin="0,0,18,0" TextTrimming="CharacterEllipsis"
+                           FontWeight="SemiBold" Text="正在核对" VerticalAlignment="Center"/>
+              </Grid>
+            </Button>
+            <TextBlock Grid.Row="1" Text="当前画面" Margin="0,9,0,0" Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="13,9,0,0">
+              <TextBlock x:Name="HomeResolution" FontSize="15" FontWeight="SemiBold" Text="正在读取…"/>
+              <TextBlock Text="·" Margin="9,0" Foreground="{StaticResource Muted}" FontSize="15"/>
+              <TextBlock x:Name="HomeRate" FontSize="15" FontWeight="SemiBold" Text="正在读取…"/>
+            </StackPanel>
+          </Grid>
+        </Border>
         <Border x:Name="LegacyNote" Margin="0,10,0,0" Background="#FEEDD6" CornerRadius="7" Padding="12,8" Visibility="Collapsed">
           <TextBlock Foreground="#96500C" TextWrapping="Wrap" LineHeight="21" Text="仍在使用旧版日常配置。可预览并重新应用日常模式。"/>
         </Border>

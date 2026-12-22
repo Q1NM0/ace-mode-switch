@@ -132,6 +132,14 @@ internal static class CheckInstalledUI
         var login=window.FindName("HomeMinimal") as TextBlock;
         Require(login!=null && login.IsVisible && login.Text==(minimal?"已开启":"未开启") &&
             ShowsText(window,"极简启动") && login.ActualHeight<=30,"Minimal startup should be visible on the compact home");
+        var rate=window.FindName("HomeRate") as TextBlock;
+        Require(rate!=null && rate.IsVisible && ShowsText(window,"当前画面") &&
+            Math.Abs(rate.TranslatePoint(new Point(),window).Y-resolution.TranslatePoint(new Point(),window).Y)<2 &&
+            rate.TranslatePoint(new Point(),window).X>resolution.TranslatePoint(new Point(),window).X+resolution.ActualWidth &&
+            rate.TranslatePoint(new Point(),window).X+rate.ActualWidth<window.ActualWidth-12,
+            "Resolution and refresh rate must share one visible current-picture row");
+        Require(scheme.TranslatePoint(new Point(),window).Y>login.TranslatePoint(new Point(),window).Y+login.ActualHeight &&
+            scheme.ActualWidth>=205 && scheme.ActualHeight>=32,"Scheme needs a separate, readable row under the mode");
         Require(((ScrollViewer)window.FindName("BodyScroll")).ScrollableHeight<=0.5,"Compact home requires scrolling");
     }
     private static void ToggleDetails(Window window, bool expand)

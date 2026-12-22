@@ -6,12 +6,18 @@ using System.Net.Cache;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 
 // Direct csc builds would otherwise use the .NET 4.0 protocol defaults.
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace LocalAceSwitch
 {
+    internal sealed class ReleaseSyncException : Exception
+    {
+        internal ReleaseSyncException() : base("版本正在同步，请稍后重试。") {}
+    }
+
     internal static class UpdateClient
     {
         internal static readonly Version Current = Assembly.GetExecutingAssembly().GetName().Version;
@@ -84,7 +90,7 @@ namespace LocalAceSwitch
                     try
                     {
                         token.ThrowIfCancellationRequested();
-                        if (attempt >= RetryLimit || !TemporaryNetworkFailure(error)) throw;
+                        if (attempt >= RetryLimit || !(error is ReleaseSyncException) && !TemporaryNetworkFailure(error)) throw;
                     }
                     finally
                     {
@@ -136,7 +142,26 @@ namespace LocalAceSwitch
                     throw new InvalidDataException("续传位置或文件长度不匹配。");
             }
             else if(status==200 && String.IsNullOrEmpty(range) && (length<0 || length==total))
-                buffer.SetLength(0); // This source did not honor Range.
+            {
+                if(buffer.Length>0)
+                {
+                    // Range was ignored. Never splice two independent prefixes or lose
+                    // the longer prefix when this full restart is itself interrupted.
+                    using(var restart=new MemoryStream())
+                    {
+                        try { AcceptBody(restart,input,status,range,length,total,token,progress); }
+                        finally
+                        {
+                            if(restart.Length>=buffer.Length)
+                            {
+                                buffer.SetLength(0);
+                                restart.WriteTo(buffer);
+                            }
+                        }
+                    }
+                    return;
+                }
+            }
             else throw new InvalidDataException("安装包长度不符。");
             buffer.Position=buffer.Length;
             byte[] chunk=new byte[16384];
@@ -223,11 +248,11 @@ namespace LocalAceSwitch
         }
 
         internal static byte[] ReadDocument(string name,int limit,CancellationToken token,IProgress<int> retry,
-            bool mirrorOnly=false)
+            bool mirrorOnly=false,bool preferMirror=false)
         {
             var backup=Mirror(name);
             int attempt=0;
-            return FetchWithRetry(()=>Fetch(mirrorOnly || attempt++==1 ? backup : new Uri(Address,name),
+            return FetchWithRetry(()=>Fetch(mirrorOnly || (attempt++==1)!=preferMirror ? backup : new Uri(Address,name),
                 limit,12,token,null),token,retry);
         }
 
@@ -261,9 +286,112 @@ namespace LocalAceSwitch
 
         internal static ReleaseInfo CheckWithRetry(CancellationToken token,IProgress<int> retry)
         {
-            var info=UpdateFeed.Verify(ReadDocument("latest.txt",UpdateFeed.ManifestLimit,token,retry),FeedKey.Xml);
-            token.ThrowIfCancellationRequested();
-            return info;
+            return ResolveRelease((backup,cancel)=>Fetch(backup ? Mirror("latest.txt") : Address,
+                UpdateFeed.ManifestLimit,10,cancel,null),FeedKey.Xml,new Version(Current.ToString(3)),token,retry);
+        }
+
+        internal const int SyncRetry=-1;
+        private sealed class Source
+        {
+            internal ReleaseInfo Info;
+            internal byte[] Bytes;
+            internal Exception Unavailable;
+            internal Source(Func<bool,CancellationToken,byte[]> read,string key,bool backup,CancellationToken token)
+            {
+                try
+                {
+                    Bytes=read(backup,token);
+                    Info=UpdateFeed.Verify(Bytes,key);
+                }
+                catch(Exception error)
+                {
+                    var web=error as WebException;
+                    try
+                    {
+                        if(!TemporaryNetworkFailure(error) && !(error is OperationCanceledException && token.IsCancellationRequested)
+                            && !(web!=null && web.Status==WebExceptionStatus.ProtocolError)) throw;
+                        Unavailable=error;
+                    }
+                    finally { if(web!=null && web.Response!=null) web.Response.Close(); }
+                }
+            }
+        }
+
+        // Network reachability is independent of trust. An unreachable source is optional,
+        // but a bad signature, an unauthorized redirect or conflicting signed content is fatal.
+        private static void CompareRelease(ReleaseInfo a,ReleaseInfo b)
+        {
+            if(a!=null && b!=null && a.Version==b.Version && (a.Size!=b.Size || a.Sha256!=b.Sha256 ||
+                a.FileName!=b.FileName || a.Notes!=b.Notes))
+                throw new InvalidDataException("同版本的两份发布清单不一致。");
+        }
+        internal static ReleaseInfo ResolveRelease(Func<bool,CancellationToken,byte[]> read,string key,
+            Version installed,CancellationToken token,IProgress<int> retry,Action<TimeSpan> wait=null)
+        {
+            ReleaseInfo seen=null;
+            for(int round=0;round<2;round++)
+            {
+                token.ThrowIfCancellationRequested();
+                Source primary=null,mirror;
+                using(var extra=CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    var other=Task.Run(()=>new Source(read,key,true,extra.Token));
+                    try { primary=new Source(read,key,false,token); }
+                    finally
+                    {
+                        // A blocked GitHub connection must not hold a good site response
+                        // for the mirror's full timeout. Join the request even on cancellation.
+                        if(primary==null || token.IsCancellationRequested) extra.Cancel();
+                        else if(primary.Info!=null && primary.Info.Version>=installed) extra.CancelAfter(1500);
+                        mirror=other.GetAwaiter().GetResult();
+                    }
+                }
+                token.ThrowIfCancellationRequested();
+                var a=primary.Info;
+                var b=mirror.Info;
+                CompareRelease(a,b);
+                CompareRelease(a,seen);
+                CompareRelease(b,seen);
+                bool pending=a!=null && b!=null && a.Version!=b.Version;
+                bool backup=b!=null && (a==null || b.Version>a.Version);
+                var choice=backup ? mirror : primary;
+                if(choice.Info!=null)
+                {
+                    if(seen!=null && choice.Info.Version<seen.Version) throw new ReleaseSyncException();
+                    seen=choice.Info;
+                    if(seen.Version>=installed && (!pending || round==1))
+                        return new ReleaseInfo(seen,choice.Bytes,backup,a!=null && b!=null,pending);
+                    if(round==1) throw new ReleaseSyncException();
+                }
+                else if(round==1) throw primary.Unavailable;
+                if(retry!=null) retry.Report(choice.Info==null ? 1 : SyncRetry);
+                var delay=TimeSpan.FromSeconds(1);
+                if(wait==null) token.WaitHandle.WaitOne(delay);
+                else wait(delay);
+            }
+            throw new ReleaseSyncException();
+        }
+        internal static byte[] MatchingSetup(ReleaseInfo release,Func<bool,CancellationToken,byte[]> read,
+            string key,CancellationToken token,IProgress<int> retry,Action<TimeSpan> wait=null)
+        {
+            for(int round=0;round<2;round++)
+            {
+                token.ThrowIfCancellationRequested();
+                var bytes=read(round==0 ? release.PreferMirror : !release.PreferMirror,token);
+                var setup=UpdateFeed.VerifySetup(bytes,key);
+                token.ThrowIfCancellationRequested();
+                if(setup.Version==release.Version)
+                {
+                    if(setup.Notes!=release.Notes) throw new InvalidDataException("同版本的安装包说明不一致。");
+                    return bytes;
+                }
+                if(round==1) break;
+                if(retry!=null) retry.Report(SyncRetry);
+                var delay=TimeSpan.FromSeconds(1);
+                if(wait==null) token.WaitHandle.WaitOne(delay);
+                else wait(delay);
+            }
+            throw new ReleaseSyncException();
         }
         internal static byte[] Download(ReleaseInfo info,CancellationToken token,IProgress<int> progress)
         { return DownloadWithRetry(info,token,progress,null); }
@@ -347,8 +475,18 @@ namespace LocalAceSwitch
                     int attempt=0;
                     var bytes=FetchWithRetry(delegate {
                         if(partial.Length==max) return partial.ToArray();
-                        return Fetch(mirrorOnly || attempt++==1 ? backup : new Uri(Address,info.FileName),
-                            max,60,token,progress,partial);
+                        bool mirror=mirrorOnly || (attempt++==1)!=info.PreferMirror;
+                        try
+                        {
+                            return Fetch(mirror ? backup : new Uri(Address,info.FileName),max,60,token,progress,partial);
+                        }
+                        catch(WebException error)
+                        {
+                            var response=error.Response as HttpWebResponse;
+                            if(response==null || response.StatusCode!=HttpStatusCode.NotFound) throw;
+                            response.Close();
+                            throw new ReleaseSyncException();
+                        }
                     },token,retry);
                     using(var source=new MemoryStream(bytes,false)) UpdateFeed.VerifyPackage(source,info);
                     token.ThrowIfCancellationRequested();
@@ -357,7 +495,8 @@ namespace LocalAceSwitch
                 catch(Exception e)
                 {
                     pending=partial.Length>0 && partial.Length<max &&
-                        (token.IsCancellationRequested || TemporaryNetworkFailure(e));
+                        (token.IsCancellationRequested || TemporaryNetworkFailure(e) || e is ReleaseSyncException ||
+                            e is WebException || e is IOException && !(e is InvalidDataException));
                     throw;
                 }
                 finally { StorePrefix(path,pending ? partial : null); }
@@ -368,6 +507,41 @@ namespace LocalAceSwitch
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("更新路径包含重解析点。");
+        }
+
+        // Called only following a download/export click. Read just the signed file name,
+        // rechecking access, length and digest. Never replace an unexpected local file.
+        internal static byte[] DownloadOrReuse(string folder,ReleaseInfo info,Action<string,bool> check,
+            Func<byte[]> download,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            string stem="ACE-Mode-Switch-"+info.Version.ToString(3)+"-x64";
+            if(info.FileName!=stem+".msi" && info.FileName!=stem+".exe")
+                throw new InvalidDataException("更新缓存文件名无效。");
+            check(folder,true);
+            string cache=Path.Combine(folder,"Updates");
+            Directory.CreateDirectory(cache);
+            check(cache,true);
+            string path=Path.Combine(cache,info.FileName);
+            if(File.Exists(path))
+            {
+                check(path,false);
+                using(var file=File.OpenRead(path))
+                using(var copy=new MemoryStream())
+                {
+                    CopyBounded(file,copy,checked((int)info.Size),token,null);
+                    UpdateFeed.VerifyPackage(copy,info);
+                    token.ThrowIfCancellationRequested();
+                    return copy.ToArray();
+                }
+            }
+            byte[] data=download();
+            token.ThrowIfCancellationRequested();
+            check(folder,true);
+            check(cache,true);
+            check(Stage(folder,info,data),false);
+            token.ThrowIfCancellationRequested();
+            return data;
         }
 
         internal static string Stage(string folder, ReleaseInfo info, byte[] payload)
@@ -401,14 +575,17 @@ namespace LocalAceSwitch
         }
 
         // Only called by the final, explicit user confirmation. Show full MSI UI.
-        internal static void StartInstallation(ReleaseInfo info, byte[] payload)
+        internal static void StartInstallation(ReleaseInfo info, byte[] payload,Action<string,bool> check)
         {
             if (!info.IsNewer(Current)) throw new InvalidOperationException("只能安装更高版本。");
             if (!InstallLocation.IsInstalled)
                 throw new InvalidOperationException("请从开始菜单运行已安装的程序。");
             var folder = InstallLocation.DataFolder;
             for (var part = new DirectoryInfo(folder); part != null; part = part.Parent) CheckPath(part.FullName);
+            check(folder,true);
+            check(Path.Combine(folder,"Updates"),true);
             string package = Stage(folder,info,payload);
+            check(package,false);
             using (var locked = new FileStream(package,FileMode.Open,FileAccess.Read,FileShare.Read))
             {
                 UpdateFeed.VerifyPackage(locked,info);

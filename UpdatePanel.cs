@@ -86,10 +86,10 @@ namespace LocalAceSwitch
                             "右键托盘图标即可查看更新说明并选择下载。",System.Windows.Forms.ToolTipIcon.Info);
                     }
                 }
-                catch (Exception)
+                catch (Exception error)
                 {
                     if (!closed && !check.IsCancellationRequested)
-                        Get<Button>("Updates").ToolTip = "未能检查更新，点击重试";
+                        Get<Button>("Updates").ToolTip = FailureText(error);
                 }
                 finally { launchCheck = null; }
             }
@@ -114,16 +114,26 @@ namespace LocalAceSwitch
 
         private static string FailureText(Exception error)
         {
+            if(error is ReleaseSyncException) return "发布文件还在同步。请稍后重新检查，当前版本仍可使用。";
+            if(error is UnauthorizedAccessException) return "无法访问更新缓存，请检查数据目录的权限。";
             var web = error as WebException;
             if (web != null && (web.Status == WebExceptionStatus.TrustFailure ||
                 web.Status == WebExceptionStatus.SecureChannelFailure))
                 return "无法验证更新站的安全连接，已停止更新。请检查系统时间和网络。";
             if (web != null || error is TimeoutException || error.InnerException is System.Net.Sockets.SocketException)
-                return "无法连接更新站。请检查网络后重试，当前版本仍可使用。";
+                return "下载连接中断或网络不可用。请检查网络后重试，也可导入离线包。";
             if (error is InvalidDataException || error is FormatException ||
                 error is System.Security.Cryptography.CryptographicException || error is ArgumentException)
-                return "更新文件未通过验证。已停止更新，请稍后重试。";
+                return "更新清单、安装包或缓存未通过校验。已停止更新，请核对下载来源和数据目录。";
             return "未能完成更新。请重试，或从下载页手动下载安装包。";
+        }
+
+        private static byte[] GetPackage(ReleaseInfo release,Func<byte[]> download,CancellationToken token)
+        {
+            if(!InstallLocation.IsInstalled) return download();
+            var root=InstallLocation.DataFolder;
+            BackupCatalog.AtRoot(root);
+            return UpdateClient.DownloadOrReuse(root,release,RegistrationArchive.CheckProtected,download,token);
         }
 
         private Window UpdatePanel()
@@ -154,7 +164,7 @@ namespace LocalAceSwitch
                 Foreground = Ink, Margin = new Thickness(0,18,0,0), VerticalContentAlignment = VerticalAlignment.Center };
             content.Children.Add(options);
             Note(content,"下次打开时生效。通过签名校验的规则会自动启用，安装新版软件仍需确认。不会上传本机配置或游戏清单。",false);
-            var source = Line("更新站连接中断时自动尝试 GitHub，支持断点续传。",Muted);
+            var source = Line("同时核对更新站和 GitHub。支持断点续传，已下载的安装包会重新校验后复用。",Muted);
             source.Margin = new Thickness(0,10,0,0);
             content.Children.Add(source);
             var panel = Sheet("检查更新","当前版本　v" + UpdateClient.Current.ToString(3) + "　·　Windows x64",content,null);
@@ -226,6 +236,10 @@ namespace LocalAceSwitch
             {
                 release = available;
                 updateTime();
+                source.Text = (info.SyncPending ? "两处版本正在同步，已选用验签通过的较新版本。" :
+                    info.BothVerified ? "更新站与 GitHub 版本一致。" :
+                    info.PreferMirror ? "本次通过 GitHub 核对版本。" : "本次通过更新站核对版本。") +
+                    "支持续传和复用已验证的安装包。";
                 status.Foreground = Accent;
                 status.Text = release != null ? "发现新版 v" + info.Version :
                     (info.Version.ToString(3) == UpdateClient.Current.ToString(3) ? "已是最新版本" : "当前版本高于站点版本");
@@ -259,7 +273,7 @@ namespace LocalAceSwitch
                 try
                 {
                     await Task.Run(delegate {
-                        var bytes=SharePackage.Download(token,null,RuleClient.Current);
+                        var bytes=SharePackage.Download(token,null,RuleClient.Current,false,GetPackage);
                         SharePackage.Save(path,bytes,token);
                     });
                     if(done || closed) return;
@@ -312,16 +326,21 @@ namespace LocalAceSwitch
                 var token = stop.Token;
                 var retry = new Progress<int>(number => {
                     if (done || closed || !running || verified != null) return;
-                    bar.Value = 0;
+                    if(number==UpdateClient.SyncRetry)
+                    {
+                        status.Text="版本正在同步，稍后自动复查…";
+                        return;
+                    }
                     status.Text = (release == null ? "正在重新检查" : "正在重新下载 v" + release.Version) +
-                        (number==1 ? "　·　尝试 GitHub 备用下载…" : "　·　返回更新站重试…");
+                        (release==null ? "　·　正在重试连接…" :
+                        (number==1)!=release.PreferMirror ? "　·　尝试 GitHub 下载…" : "　·　尝试更新站下载…");
                 });
                 try
                 {
                     if (release == null)
                     {
                         status.Text = "正在检查更新…";
-                        summary.Text = "正在读取并验证版本信息。关闭窗口可取消。";
+                        summary.Text = "正在核对更新站和 GitHub 的签名版本。关闭窗口可取消。";
                         var info = await Task.Run(() => UpdateClient.CheckWithRetry(token,retry));
                         if (!done && !closed)
                         {
@@ -333,7 +352,7 @@ namespace LocalAceSwitch
                     {
                         if (verified == null)
                         {
-                            status.Text = "正在下载 v" + release.Version + "…";
+                            status.Text = "正在核对缓存并获取 v" + release.Version + "…";
                             var progress = new Progress<int>(percent => {
                                 if (!done && running && verified == null)
                                 {
@@ -341,7 +360,8 @@ namespace LocalAceSwitch
                                     status.Text = "正在下载 v" + release.Version + "　" + percent + "%";
                                 }
                             });
-                            var result = await Task.Run(() => UpdateClient.DownloadWithRetry(release,token,progress,retry));
+                            var result = await Task.Run(() => GetPackage(release,
+                                ()=>UpdateClient.DownloadWithRetry(release,token,progress,retry),token));
                             if (done || closed || token.IsCancellationRequested) return;
                             verified = result;
                         }
@@ -354,12 +374,14 @@ namespace LocalAceSwitch
                             MessageBoxImage.Question,MessageBoxResult.No) != MessageBoxResult.Yes)
                         {
                             status.Text = "安装包已验证，暂未安装";
-                            summary.Text = "保持此窗口打开即可继续安装 v" + release.Version + "，无需再次下载。关闭后将清除本次下载。";
+                            summary.Text = InstallLocation.IsInstalled ?
+                                "已保存至本机更新缓存。再次下载 v"+release.Version+" 时会核对并复用此安装包。" :
+                                "保持此窗口打开即可继续安装 v"+release.Version+"。";
                             action.Content = "继续安装…";
                             return;
                         }
                         if (done || closed || busy || applying || token.IsCancellationRequested) return;
-                        UpdateClient.StartInstallation(release,verified);
+                        UpdateClient.StartInstallation(release,verified,RegistrationArchive.CheckProtected);
                         panel.Close();
                         Window.Close();
                     }

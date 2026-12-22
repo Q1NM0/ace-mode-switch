@@ -32,7 +32,7 @@ namespace LocalAceSwitch
             }
             catch(Exception e)
             {
-                if(!closed) MessageBox.Show(Window,e.Message,"本次登录未开启 4:3",MessageBoxButton.OK,MessageBoxImage.Information);
+                if(!closed) MessageBox.Show(Window,e.Message,"本次登录未开启拉伸",MessageBoxButton.OK,MessageBoxImage.Information);
             }
             finally
             {
@@ -100,15 +100,15 @@ namespace LocalAceSwitch
             button.Margin=new Thickness(8,0,0,4);
             button.IsEnabled=InstallLocation.IsInstalled;
             if(match!=null) button.Foreground=Accent;
-            button.ToolTip=match!=null ? match.Title+" · 仅在这款游戏随 ACE 模式登录打开时开启 4:3" :
-                "选择一款已经通过本工具开启自启的游戏，登录时联动 4:3 拉伸。";
+            button.ToolTip=match!=null ? match.Title+" · 仅在这款游戏随 ACE 模式登录打开时开启拉伸" :
+                "选择一款已经通过本工具开启自启的游戏，登录时联动拉伸。";
             filters.Children.Add(button);
         }
 
         private Window LoginOptions(List<StartupOption> entries,string[] saved,Action<StartupOption,MonitorItem,string> capture)
         {
             var body=new StackPanel();
-            var enable=new CheckBox { Content="游戏自启时开启 4:3 拉伸", IsChecked=saved.Length==2,
+            var enable=new CheckBox { Content="游戏自启时开启拉伸", IsChecked=saved.Length==2,
                 Foreground=Ink,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,2,0,10) };
             body.Children.Add(enable);
             var games=new ComboBox { MinHeight=34,Padding=new Thickness(8,5,8,5),Margin=new Thickness(0,3,0,9) };
@@ -129,7 +129,7 @@ namespace LocalAceSwitch
             bool atSwitch=saved.Length==2 && saved[0]=="switch";
             if(atSwitch)
             {
-                enable.Content="应用 ACE 模式时开启 4:3 拉伸";
+                enable.Content="应用 ACE 模式时开启拉伸";
                 var standalone=new ComboBoxItem {Content="切换到 ACE 时拉伸"};
                 games.Items.Add(standalone);
                 games.SelectedItem=standalone;
@@ -191,7 +191,7 @@ namespace LocalAceSwitch
                         var scale=NvidiaScale.ForDisplay(display.DeviceName);
                         var preflight=display.Preflight(persist,scale);
                         resolution=display.TargetMode.Resolution;
-                        status.Foreground=scale.Supported ? Ink : Alert;
+                        status.Foreground=scale.Supported && display.TargetMode.Hz>=display.OriginalMode.Hz ? Ink : Alert;
                         status.Text=preflight+"\n"+(persist ? "切换时再次确认，回到日常模式时恢复。" :
                             display.IsTrial ? "试用时请保持窗口开启，用完恢复后再关闭。" :
                             "确认后自动退出，用完请重新打开工具恢复。");

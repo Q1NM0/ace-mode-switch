@@ -112,10 +112,10 @@ namespace LocalAceSwitch
             var patch = UpdateFeed.Verify(Sign(key,Fields("4.1.10","新")),publicKey);
             Require(patch.IsNewer(new Version(4,1,9,999)) && !patch.IsNewer(new Version(4,2,0)),
                 "Patch numbers must be compared numerically");
-            var release = UpdateFeed.Verify(Sign(key,Fields("4.30.0","升级")),publicKey);
-            Require(release.FileName == "ACE-Mode-Switch-4.30.0-x64.msi" && release.IsNewer(new Version(4,29,0,0)) &&
-                !release.IsNewer(new Version(4,30,0,0)) && !release.IsNewer(new Version(4,31,0,0)),
-                "Offer 4.30 to the previous client only, not to installed or newer clients");
+            var release = UpdateFeed.Verify(Sign(key,Fields("4.31.0","升级")),publicKey);
+            Require(release.FileName == "ACE-Mode-Switch-4.31.0-x64.msi" && release.IsNewer(new Version(4,30,0,0)) &&
+                !release.IsNewer(new Version(4,31,0,0)) && !release.IsNewer(new Version(4,32,0,0)),
+                "Offer 4.31 to the previous client only, not to installed or newer clients");
             var upper = Fields("255.255.65535",new string('测',400));
             upper[3] = MaxSize.ToString(CultureInfo.InvariantCulture);
             var max = UpdateFeed.Verify(Sign(key,upper),publicKey);
@@ -348,6 +348,9 @@ namespace LocalAceSwitch
             Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),206,"bytes 1-5/6",5,6,token,null),"wrong offset");
             Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),206,"bytes 2-6/7",5,6,token,null),"wrong total");
             Require(partial.Length==2,"invalid response modified prefix");
+            Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six,0,1),200,null,6,6,token,null),
+                "incomplete full restart");
+            Require(partial.Length==2 && partial.ToArray()[1]==2,"a shorter failed full restart lost the longer prefix");
             UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,6,token,null);
             Require(Digest(partial.ToArray())==Digest(six),"ignored Range must restart");
             var folder=Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"));
@@ -374,13 +377,141 @@ namespace LocalAceSwitch
             Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,5,token,null),"oversize response");
             var mirror=UpdateClient.Mirror("latest.txt");
             Require(mirror.Host=="github.com" && mirror.AbsolutePath.EndsWith("/releases/latest/download/latest.txt"),"wrong mirror");
-            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.30.0/latest.txt");
+            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.31.0/latest.txt");
             Reject(()=>UpdateClient.Redirect(link,"http://release-assets.githubusercontent.com/github-production-release-asset/1499013706/asset"),"downgrade");
-            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.30.0/latest.txt"),"foreign release");
+            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.31.0/latest.txt"),"foreign release");
             Reject(()=>UpdateClient.Redirect(link,"https://release-assets.githubusercontent.com/github-production-release-asset/45/asset"),"foreign asset");
             Reject(()=>UpdateClient.Redirect(UpdateClient.Address,link.AbsoluteUri),"primary redirect");
             Reject(()=>UpdateClient.Mirror("../other.zip"),"path escape");
             Console.WriteLine("PASS exact range, no range, oversize, restricted fallback and redirect targets");
+        }
+        private static void CheckPublishLag(RSACryptoServiceProvider key,string publicKey)
+        {
+            var older=Sign(key,Fields("4.30.0"));
+            var newer=Sign(key,Fields("4.31.0"));
+            int primary=0,mirror=0;
+            var info=UpdateClient.ResolveRelease((backup,token)=>{
+                if(backup) { Interlocked.Increment(ref mirror); return newer; }
+                Interlocked.Increment(ref primary); return older;
+            },publicKey,new Version(4,30,0),CancellationToken.None,null,delegate {});
+            Require(primary==2 && mirror==2 && info.Version==new Version(4,31,0) &&
+                info.PreferMirror && info.SyncPending,"Prefer newer signed release after one synchronization retry");
+            int waits=0;
+            var installed=new Version(4,30,0);
+            var no=CancellationToken.None;
+            var synced=UpdateClient.ResolveRelease((backup,token)=>backup || waits==1 ? newer : older,
+                publicKey,installed,no,null,d=>{ waits++; Require(d==TimeSpan.FromSeconds(1),"sync delay"); });
+            Require(waits==1 && synced.BothVerified && !synced.SyncPending && !synced.PreferMirror &&
+                synced.SignedManifest==newer,"sync resolved to primary");
+            waits=0;
+            foreach(bool unreachable in new[]{true,false})
+            {
+                var single=UpdateClient.ResolveRelease((backup,token)=>{
+                    if(backup==unreachable) throw new WebException("test",WebExceptionStatus.ConnectFailure);
+                    return newer;
+                },publicKey,installed,no,null,d=>waits++);
+                Require(!single.BothVerified && single.PreferMirror!=unreachable &&
+                    waits==0 && !single.SyncPending && single.Version==new Version(4,31,0),"one reachable source");
+            }
+            var primaryOnly=UpdateClient.ResolveRelease((backup,token)=>{
+                if(!backup) return newer;
+                if(!token.WaitHandle.WaitOne(5000)) throw new InvalidOperationException("mirror deadline absent");
+                token.ThrowIfCancellationRequested();
+                return older;
+            },publicKey,installed,no,null,d=>waits++);
+            Require(!primaryOnly.BothVerified && !primaryOnly.PreferMirror && waits==0,
+                "blocked mirror must not delay a verified site for the full network timeout");
+            var primaryAhead=UpdateClient.ResolveRelease((backup,token)=>backup ? older : newer,
+                publicKey,installed,no,null,delegate {});
+            Require(!primaryAhead.PreferMirror && primaryAhead.SyncPending && primaryAhead.Version==new Version(4,31,0),
+                "newer primary wins over lagging backup");
+            int attempts=0;
+            try {
+                UpdateClient.ResolveRelease((backup,token)=>{
+                    Interlocked.Increment(ref attempts);
+                    throw new TimeoutException();
+                },publicKey,installed,no,null,delegate {});
+                throw new Exception("outage was not reported");
+            } catch(TimeoutException) { Require(attempts==4,"network outage retry limit"); }
+            Reject(()=>UpdateClient.ResolveRelease((backup,token)=>{
+                if(backup) throw new WebException("trust",WebExceptionStatus.TrustFailure);
+                return newer;
+            },publicKey,installed,no,null,d=>waits++),"TLS rejection");
+            var conflict=Sign(key,Fields("4.31.0","other"));
+            foreach(byte[] bad in new[]{conflict,new byte[]{0}})
+                Reject(()=>UpdateClient.ResolveRelease((backup,token)=>backup ? bad : newer,publicKey,installed,no,
+                    null,d=>waits++),"signed version conflict or invalid manifest");
+            Require(waits==0,"integrity errors must stop without retry");
+            try {
+                UpdateClient.ResolveRelease((backup,token)=>older,publicKey,new Version(4,31,0),no,null,d=>waits++);
+                throw new Exception("stale releases");
+            } catch(ReleaseSyncException) { Require(waits==1,"both sites stale, one bounded retry"); }
+            using(var stop=new CancellationTokenSource())
+            {
+                try {
+                    UpdateClient.ResolveRelease((backup,token)=>backup ? older : newer,publicKey,installed,
+                        stop.Token,null,d=>stop.Cancel());
+                    throw new Exception("cancellation ignored during sync wait");
+                } catch(OperationCanceledException) { Require(stop.IsCancellationRequested,"cancel sync"); }
+            }
+            var shell=Fields("4.31.0");
+            shell[0]="ACE-MODE-SHARE-X64-V1";
+            shell[2]=Path.ChangeExtension(shell[2],".exe");
+            var setup=Sign(key,shell);
+            shell[1]="4.30.0";
+            shell[2]=Path.ChangeExtension(FileFor(shell[1]),".exe");
+            var lateSetup=Sign(key,shell);
+            waits=0;
+            Require(UpdateClient.MatchingSetup(info,(backup,token)=>backup ? lateSetup : setup,
+                publicKey,no,null,d=>waits++)==setup && waits==1,"matching signed EXE on second source");
+            waits=0;
+            try {
+                UpdateClient.MatchingSetup(info,(backup,token)=>lateSetup,publicKey,no,null,d=>waits++);
+                throw new Exception("stale setup");
+            } catch(ReleaseSyncException) { Require(waits==1,"stale setup bounded retry"); }
+            Reject(()=>UpdateClient.MatchingSetup(info,(backup,token)=>older,publicKey,no,null,d=>waits++),
+                "invalid setup must stop");
+            Require(waits==1,"no retry on verification failure");
+            Console.WriteLine("PASS two-source signed release check, staggered publication, lag, outages, conflict and cancel");
+        }
+        private static void PackageReuse(RSACryptoServiceProvider key,string publicKey)
+        {
+            var info=UpdateFeed.Verify(Sign(key,Fields("4.31.0")),publicKey);
+            var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"))).FullName;
+            string cache=Path.Combine(folder,"Updates");
+            string path=Path.Combine(cache,info.FileName);
+            int network=0;
+            var token=CancellationToken.None;
+            Func<byte[]> get=()=>{ network++; return Package; };
+            Action<string,bool> check=(name,dir)=>Require((dir && (name==folder || name==cache)) ||
+                (!dir && name==path),"unexpected cache access");
+            try
+            {
+                var escaped=new ReleaseInfo(info.Version,@"..\bad.msi",info.Size,info.Sha256,info.Notes);
+                Reject(()=>UpdateClient.DownloadOrReuse(folder,escaped,check,get,token),"cache path escape");
+                Reject(()=>UpdateClient.DownloadOrReuse(folder,info,check,get,new CancellationToken(true)),"cancel cache first");
+                var first=UpdateClient.DownloadOrReuse(folder,info,check,get,token);
+                var second=UpdateClient.DownloadOrReuse(folder,info,check,get,token);
+                Require(network==1 && Digest(first)==Digest(Package) && Digest(second)==Digest(Package),
+                    "matching cache requires one download across update checks");
+                Reject(()=>UpdateClient.DownloadOrReuse(folder,info,(name,dir)=>{ throw new UnauthorizedAccessException(); },
+                    get,token),"untrusted cache ACL");
+                var tampered=(byte[])Package.Clone();
+                tampered[8]^=1;
+                File.WriteAllBytes(path,tampered);
+                Reject(()=>UpdateClient.DownloadOrReuse(folder,info,check,get,token),"tampered cache");
+                Require(network==1 && Digest(File.ReadAllBytes(path))==Digest(tampered),"untrusted files must not be replaced");
+                File.Delete(path);
+                Reject(()=>UpdateClient.DownloadOrReuse(folder,info,check,()=>tampered,token),"invalid download");
+                Require(!File.Exists(path),"invalid download must not be cached");
+            }
+            finally
+            {
+                if(File.Exists(path)) File.Delete(path);
+                if(Directory.Exists(cache)) Directory.Delete(cache);
+                Directory.Delete(folder);
+            }
+            Console.WriteLine("PASS verified package reuse across checks, cache content and ACL rejection");
         }
         internal static int Main()
         {
@@ -394,6 +525,8 @@ namespace LocalAceSwitch
                 {
                     string publicKey = key.ToXmlString(false);
                     VerifyGood(key,publicKey);
+                    CheckPublishLag(key,publicKey);
+                    PackageReuse(key,publicKey);
                     var exe=Fields();
                     exe[0]="ACE-MODE-SHARE-X64-V1";
                     exe[2]=Path.ChangeExtension(exe[2],".exe");

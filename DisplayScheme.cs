@@ -11,7 +11,9 @@ namespace LocalAceSwitch
         private static string DisplaySchemeCaption(DisplayRecord record)
         {
             if(record==null) return "原生显示";
-            return String.IsNullOrEmpty(record.Scheme) ? "游戏拉伸" : record.Scheme+" 4:3";
+            var aspect=record.Target.Aspect;
+            return String.IsNullOrEmpty(record.Scheme) ? aspect :
+                record.Scheme+" · "+(aspect=="自定义拉伸" ? "自定义" : aspect);
         }
 
         private static StartupOption[] SchemeGames(GameChoices games)
@@ -30,37 +32,181 @@ namespace LocalAceSwitch
             return picker;
         }
 
-        // Restoring is an explicit, independent step. Only after it succeeds may
-        // a fresh preflight be run against the re-enabled original display.
-        private Window RestoreSchemeWindow(DisplayRecord record,GameChoices games,Action<string> next)
+        // Only the original screen can be replaced in one step. The preview
+        // never changes it. All capabilities are read again after restoration.
+        private sealed class SchemeChange
+        {
+            internal DisplayPreferences Preferences=new DisplayPreferences();
+            internal string[] Previous=new string[0];
+            internal string Size=ScreenMode.DefaultSize;
+            internal ScreenMode.Mode[] Modes=new ScreenMode.Mode[0];
+            internal bool Automatic;
+            internal string Error;
+            internal SwitchStretch Next;
+            internal ScreenMode.Mode Target;
+
+            internal static SchemeChange Preview(DisplayRecord record)
+            {
+                var plan=new SchemeChange();
+                try
+                {
+                    var data=UserData.Current;
+                    plan.Preferences=data.ReadDisplayPreferences();
+                    plan.Previous=data.ReadStretch();
+                    plan.Size=data.Resolution(record.Monitor);
+                    plan.Automatic=record.Scale!=0;
+                    try
+                    {
+                        plan.Modes=ScreenMode.ReplacementChoices(record.Monitor,record.Link,record.Original,record.Target);
+                        if(!plan.Automatic)
+                            plan.Automatic=NvidiaScale.ForDisplay(ScreenMode.RecoveryOutput(record.Monitor,record.Link)).Supported;
+                    }
+                    catch(InvalidOperationException)
+                    {
+                        // A disabled monitor may have no active Windows route.
+                        // The fallback sizes are proposals, never driver modes.
+                    }
+                }
+                catch(Exception) { plan.Error="无法核对常用设置，可先恢复显示。"; }
+                return plan;
+            }
+
+            internal void BindRestoredScreen(DisplayRecord record)
+            {
+                var current=SwitchStretch.Load();
+                if(current==null || !current.Preferences.SequenceEqual(Preferences) ||
+                    !current.Previous.SequenceEqual(Previous))
+                    throw new InvalidOperationException("常用方案或监视器已变化，请重新选择。");
+                var monitor=current.Screens.SingleOrDefault(x=>String.Equals(x.Id,record.Monitor,StringComparison.OrdinalIgnoreCase));
+                if(monitor==null) throw new InvalidOperationException("原监视器未就绪，请刷新后重试。");
+                var display=ScreenMode.Probe(monitor.Id,Target.Resolution);
+                if(display.IsTrial || !String.Equals(display.Link,record.Link,StringComparison.OrdinalIgnoreCase) ||
+                    !display.OriginalMode.Matches(record.Original) || !display.TargetMode.Matches(Target))
+                    throw new InvalidOperationException("新方案的分辨率、刷新率或屏幕连接有变化，请重新选择。");
+                Next.Monitor=monitor;
+                Next.Display=display;
+                Next.Scale=NvidiaScale.ForDisplay(display.DeviceName);
+                if(!Next.Scale.Supported && !Next.ManualApproved)
+                    throw new InvalidOperationException("无法核对缩放，请手动确认后重试。");
+            }
+        }
+
+        private Window RestoreSchemeWindow(DisplayRecord record,GameChoices games,SchemeChange change)
         {
             var rows=new StackPanel();
             var picker=SchemePicker(SchemeGames(games));
-            picker.Items.Insert(0,new ComboBoxItem {Content="原生显示　"+record.Original});
+            picker.Items.Insert(0,new ComboBoxItem {Content="原生显示　"+record.Original.Caption});
             picker.SelectedIndex=0;
             rows.Children.Add(picker);
+            var sizes=new ResolutionPicker { Previous=change.Size };
+            StyleDisplayPickers(sizes.Box);
+            rows.Children.Add(sizes.Box);
+            var warning=Line("",Alert);
+            warning.Name="RateWarning";
+            rows.Children.Add(warning);
+            var temporary=new CheckBox {Name="OnlyThisTime",Content="仅本次生效",IsChecked=true,Foreground=Ink,Margin=new Thickness(0,8,0,0)};
+            var manual=new CheckBox {Name="SwitchScaleApproval",Content="已手动设置全屏缩放",Foreground=Ink,Margin=new Thickness(0,8,0,0)};
+            rows.Children.Add(temporary);
+            rows.Children.Add(manual);
             var hint=Line("",Muted);
             hint.Margin=new Thickness(0,10,0,0);
             rows.Children.Add(hint);
+            var note=Line("将临时禁用原监视器。15 秒内未确认将回滚到原生显示。重启前请恢复。",Alert);
+            rows.Children.Add(note);
             return Sheet("显示方案","上次方案　"+DisplaySchemeCaption(record)+"　·　"+record.Target,rows,"恢复显示",
                 delegate(Button ok) {
-                    Action changed=delegate {
-                        var option=(picker.SelectedItem as ComboBoxItem).Tag as StartupOption;
-                        bool more=picker.SelectedIndex>0;
-                        next(!more?null:option==null ? "" : option.PresetId);
-                        ok.Content=more ? "恢复并继续" : "恢复显示";
-                        hint.Text=more ?
-                            "先恢复原屏幕，随后核对新方案。取消下一步时将保留恢复后的画面。" :
-                            "恢复原监视器、分辨率、刷新率和工具改过的缩放。保留游戏配置。";
+                    bool selecting=false;
+                    Action render=delegate {
+                        if(selecting) return;
+                        var game=(picker.SelectedItem as ComboBoxItem).Tag as StartupOption;
+                        bool replace=picker.SelectedIndex>0;
+                        ok.Content=replace ? "切换拉伸" : "恢复显示";
+                        ok.IsEnabled=!replace;
+                        change.Next=null;
+                        sizes.Box.Visibility=note.Visibility=replace ? Visibility.Visible : Visibility.Collapsed;
+                        temporary.Visibility=replace && game!=null ? Visibility.Visible : Visibility.Collapsed;
+                        manual.Visibility=replace && !change.Automatic ? Visibility.Visible : Visibility.Collapsed;
+                        warning.Visibility=Visibility.Collapsed;
+                        hint.Text="恢复原监视器、分辨率、刷新率和工具改过的缩放。保留游戏配置。";
+                        if(!replace) return;
+                        var item=sizes.Box.SelectedItem as ComboBoxItem;
+                        if(item==null || change.Error!=null)
+                        {
+                            hint.Text=change.Error ?? "请为原监视器选择可用分辨率，或先恢复显示。";
+                            return;
+                        }
+                        change.Target=(ScreenMode.Mode)item.Tag;
+                        bool lower=change.Target.Hz<record.Original.Hz;
+                        warning.Visibility=lower || change.Modes.Length==0 ? Visibility.Visible : Visibility.Collapsed;
+                        warning.Text=lower ? "刷新率将从 "+record.Original.Hz+" Hz 降至 "+change.Target.Hz+" Hz。" :
+                            "当前无法枚举屏幕模式。恢复后仅在分辨率和刷新率完全匹配时应用。";
+                        change.Next=new SwitchStretch { Selected=true,DisplayOnly=true,Temporary=game==null || temporary.IsChecked==true,
+                            Game=game==null?null:game.PresetId,Title=game==null?null:game.Title,Start=game!=null && game.ManagedOn,
+                            ManualApproved=!change.Automatic && manual.IsChecked==true,Preferences=change.Preferences,
+                            Previous=change.Previous,Sizes=sizes };
+                        ok.IsEnabled=change.Automatic || change.Next.ManualApproved;
+                        hint.Text="先恢复原屏幕，再核对并应用拉伸。"+(change.Next.Temporary?"不改常用方案。":"记住本游戏的显示选择。")+
+                            (change.Automatic?"请核对 NVIDIA 缩放覆盖选项。":"请先手动核对显示器全屏缩放。");
                     };
-                    picker.SelectionChanged+=delegate { changed(); };
-                    changed();
+                    Action choose=delegate {
+                        selecting=true;
+                        try
+                        {
+                            manual.IsChecked=false;
+                            temporary.IsChecked=true;
+                            sizes.Box.Items.Clear();
+                            if(picker.SelectedIndex>0)
+                            {
+                                var game=(picker.SelectedItem as ComboBoxItem).Tag as StartupOption;
+                                var saved=game==null ? null : change.Preferences.Presets
+                                    .FirstOrDefault(p=>p.Matches(game.PresetId,record.Monitor)).Size;
+                                string favourite=saved ?? ResolutionPicker.Remembered(change.Preferences,record.Monitor);
+                                string wanted=favourite ?? change.Size;
+                                var modes=change.Modes;
+                                if(modes.Length==0)
+                                {
+                                    modes=new[]{wanted,ScreenMode.DefaultSize,"1440x1080","1280x960",record.Target.Resolution}
+                                        .Distinct().Where(s=>s!=record.Original.Resolution || s==ScreenMode.DefaultSize)
+                                        .Select(s=>{
+                                            var m=record.Original;
+                                            var parts=s.Split('x');
+                                            m.X=UInt32.Parse(parts[0]); m.Y=UInt32.Parse(parts[1]);
+                                            return m;
+                                        }).ToArray();
+                                }
+                                foreach(var mode in modes)
+                                {
+                                    var item=new ComboBoxItem {Tag=mode,Content=mode.Caption+(mode.Resolution==favourite ? " · 常用" :
+                                        mode.Resolution==ScreenMode.DefaultSize ? " · 默认" : "")};
+                                    sizes.Box.Items.Add(item);
+                                    if(mode.Resolution==wanted) sizes.Box.SelectedItem=item;
+                                }
+                            }
+                        }
+                        finally { selecting=false; }
+                        render();
+                    };
+                    picker.SelectionChanged+=delegate { choose(); };
+                    sizes.Changed=render;
+                    foreach(var flag in new[]{temporary,manual})
+                    {
+                        flag.Checked+=delegate { render(); };
+                        flag.Unchecked+=delegate { render(); };
+                    }
+                    choose();
                 });
+        }
+
+        private static void RequireIdleForScheme()
+        {
+            var report=ComponentReport.Inspect();
+            if(report.GameActive || report.GameUncertain)
+                throw new InvalidOperationException("请先退出游戏和启动器，确认没有正在进行的对局。");
         }
 
         // Display-only selection has no access to the mode commit operation,
         // launch handlers, game startup editor or restart action.
-        private Window SchemeWindow(SwitchStretch choice,GameChoices games,string requested=null)
+        private Window SchemeWindow(SwitchStretch choice,GameChoices games)
         {
             var rows=new StackPanel();
             choice.DisplayOnly=true;
@@ -68,10 +214,10 @@ namespace LocalAceSwitch
             choice.Selected=true;
             var options=SchemeGames(games);
             var picker=SchemePicker(options);
-            var id=requested ?? choice.Preferences.Presets.FirstOrDefault().Game;
+            var id=choice.Preferences.Presets.FirstOrDefault().Game;
             int first=Array.FindIndex(options,o=>o.PresetId==id);
-            if(first<0 && requested==null) first=Array.FindIndex(options,o=>o.ManagedOn);
-            if(first<0) first=requested==null && options.Length>0 ? 0 : options.Length;
+            if(first<0) first=Array.FindIndex(options,o=>o.ManagedOn);
+            if(first<0) first=0;
             picker.SelectedIndex=first;
             rows.Children.Add(picker);
             OfferStretch(rows,choice);
@@ -103,22 +249,30 @@ namespace LocalAceSwitch
                 }
                 var games=await Task.Run(()=>GameChoices.Load());
                 if(closed) return;
-                string requested=null;
+                SwitchStretch choice;
+                SchemeChange replacement=null;
                 var record=savedDisplay;
                 if(record!=null)
                 {
-                    if(RestoreSchemeWindow(record,games,x=>requested=x).ShowDialog()!=true) return;
+                    replacement=await Task.Run(()=>SchemeChange.Preview(record));
+                    if(closed || RestoreSchemeWindow(record,games,replacement).ShowDialog()!=true) return;
+                    choice=replacement.Next;
                     applying=true;
-                    await Task.Run(()=>RecoverDisplay(record));
+                    await Task.Run(delegate {
+                        if(choice!=null) RequireIdleForScheme();
+                        RecoverDisplay(record);
+                    });
                     DisplayRecovered(record);
-                    applying=false;
-                    if(requested==null || RefreshDisplayRecord()) return;
+                    if(choice==null || RefreshDisplayRecord()) return;
                 }
-                var choice=await Task.Run(()=>SwitchStretch.Load());
-                if(closed) return;
-                if(choice==null)
-                    throw new InvalidOperationException("请在已安装的工具中核对监视器和上次恢复记录。");
-                if(SchemeWindow(choice,games,requested).ShowDialog()!=true) return;
+                else
+                {
+                    choice=await Task.Run(()=>SwitchStretch.Load());
+                    if(closed) return;
+                    if(choice==null)
+                        throw new InvalidOperationException("请在已安装的工具中核对监视器和上次恢复记录。");
+                    if(SchemeWindow(choice,games).ShowDialog()!=true) return;
+                }
                 applying=true;
                 if(!choice.Selected)
                 {
@@ -135,9 +289,8 @@ namespace LocalAceSwitch
                 try
                 {
                     await Task.Run(delegate {
-                        var report=ComponentReport.Inspect();
-                        if(report.GameActive || report.GameUncertain)
-                            throw new InvalidOperationException("请先退出游戏和启动器，确认没有正在进行的对局。");
+                        if(replacement!=null) replacement.BindRestoredScreen(record);
+                        RequireIdleForScheme();
                         choice.Begin();
                     });
                     if(KeepDisplay(Window,choice.Description,false,false,false,true))
@@ -150,7 +303,7 @@ namespace LocalAceSwitch
                 if(!exit)
                 {
                     await Task.Run(()=>choice.Rollback());
-                    SetMessage("已取消应用显示方案。",false);
+                    SetMessage(record==null ? "已取消应用显示方案。" : "未应用新方案，已恢复原显示设置。",false);
                     if(failure!=null) throw failure;
                 }
             }

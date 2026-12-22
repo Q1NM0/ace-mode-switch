@@ -21,6 +21,7 @@ namespace LocalAceSwitch
                 Visibility=Visibility.Collapsed,VerticalContentAlignment=VerticalAlignment.Center };
             private bool updating;
             private string screen;
+            private string favourite;
             internal string Previous;
             internal Action Changed;
             internal Func<string,string> Preferred;
@@ -33,9 +34,19 @@ namespace LocalAceSwitch
             internal void Reset() { screen=null; Box.Visibility=Visibility.Collapsed; }
             private void Add(string size,string label,string selected)
             {
-                var item=new ComboBoxItem { Tag=size,Content=label };
+                var item=new ComboBoxItem { Tag=size,Content=label+Suffix(size) };
                 Box.Items.Add(item);
                 if(size==selected) Box.SelectedItem=item;
+            }
+            private string Suffix(string size)
+            {
+                return size==favourite ? " · 常用" : size==ScreenMode.DefaultSize ? " · 默认" : "";
+            }
+            internal static string Remembered(DisplayPreferences prefs,string id)
+            {
+                for(int i=2;i+1<prefs.Devices.Length;i+=2)
+                    if(String.Equals(id,prefs.Devices[i],StringComparison.OrdinalIgnoreCase)) return prefs.Devices[i+1];
+                return null;
             }
             internal ScreenMode Resolve(string id,bool visible)
             {
@@ -46,13 +57,15 @@ namespace LocalAceSwitch
                     try
                     {
                         Box.Items.Clear();
-                        Previous=InstallLocation.IsInstalled ? UserData.Current.Resolution(id) : ScreenMode.DefaultSize;
-                        string wanted=(Preferred==null ? null : Preferred(id)) ?? Previous;
+                        var saved=InstallLocation.IsInstalled ? Remembered(UserData.Current.ReadDisplayPreferences(),id) : null;
+                        Previous=saved ?? ScreenMode.DefaultSize;
+                        favourite=(Preferred==null ? null : Preferred(id)) ?? saved;
+                        string wanted=favourite ?? Previous;
                         var modes=ScreenMode.Choices(id);
                         var standard=modes.FirstOrDefault(m=>m.Resolution==ScreenMode.DefaultSize);
-                        Add(ScreenMode.DefaultSize,(standard.Hz==0?"1568 × 1080":standard.ToString())+"  ·  默认",wanted);
+                        Add(ScreenMode.DefaultSize,standard.Hz==0?"1568 × 1080 · 自定义拉伸":standard.Caption,wanted);
                         foreach(var m in modes.Where(x=>x.Resolution!=ScreenMode.DefaultSize))
-                            Add(m.Resolution,m.ToString(),wanted);
+                            Add(m.Resolution,m.Caption,wanted);
                         if(Box.SelectedItem==null)
                             Add(wanted,wanted.Replace("x"," × ")+"  ·  暂不可用",wanted);
                         screen=id;
@@ -63,8 +76,7 @@ namespace LocalAceSwitch
                 var selected=Box.SelectedItem as ComboBoxItem;
                 if(selected==null) throw new InvalidOperationException("请选择分辨率。");
                 var plan=ScreenMode.Probe(id,(string)selected.Tag);
-                selected.Content=plan.Description+(plan.IsTrial ? "  ·  临时试用" :
-                    plan.TargetMode.Resolution==ScreenMode.DefaultSize ? "  ·  默认":"");
+                selected.Content=plan.Description+(plan.IsTrial ? " · 临时试用" : Suffix(plan.TargetMode.Resolution));
                 return plan;
             }
         }
@@ -202,7 +214,7 @@ namespace LocalAceSwitch
             choice.Sizes=new ResolutionPicker { Preferred=choice.Preferred };
             var toggle=new CheckBox {
                 Name="LinkStretch", IsChecked=choice.Selected, Margin=new Thickness(0,0,0,4), Foreground=Ink,
-                Content=Line(choice.DisplayOnly?"4:3 拉伸":"切换时开启 4:3 拉伸",Ink,true)
+                Content=Line(choice.DisplayOnly?"开启游戏拉伸":"切换时开启游戏拉伸",Ink,true)
             };
             var box=new StackPanel();
             box.Children.Add(toggle);
@@ -290,9 +302,9 @@ namespace LocalAceSwitch
                     {
                         var display=choice.Sizes.Resolve(m.Id,true);
                         var scale=NvidiaScale.ForDisplay(display.DeviceName);
-                        if(display.IsTrial) throw new InvalidOperationException("此分辨率仅供临时试用，请从「更多」打开 4:3 拉伸。");
+                        if(display.IsTrial) throw new InvalidOperationException("此分辨率仅供临时试用，请从「更多」打开「游戏拉伸」。");
                         status.Text=display.Preflight(!choice.DisplayOnly,scale);
-                        status.Foreground=scale.Supported?Ink:Alert;
+                        status.Foreground=scale.Supported && display.TargetMode.Hz>=display.OriginalMode.Hz ? Ink:Alert;
                         status.Visibility=Visibility.Visible;
                         choice.Display=display;
                         choice.Scale=scale;

@@ -44,7 +44,7 @@ namespace LocalAceSwitch
                         if(ticket!=null)
                         {
                             LoginBridge.Cancel(ticket);
-                            MessageBox.Show("主窗口已打开，本次已跳过游戏自启。需要时请从「更多」打开「4:3 拉伸」。",
+                            MessageBox.Show("主窗口已打开，本次已跳过游戏自启。需要时请从「更多」打开「游戏拉伸」。",
                                 "自启拉伸",MessageBoxButton.OK,MessageBoxImage.Information);
                         }
                         return;
@@ -241,7 +241,7 @@ namespace LocalAceSwitch
             if(status==null) return;
             bool warn=status.Label=="待核对" || status.Label=="待恢复";
             stretch.Text=status.Label=="已保留" ? scheme : status.Label;
-            stretch.ToolTip=status.Reason;
+            stretch.ToolTip=stretch.Text+"　·　"+status.Reason;
             stretch.Foreground=warn ? Alert : Accent;
             var banner=Get<TextBlock>("RetainedSummary");
             banner.Text=status.Reason+"　·　原设置 "+record.Original;
@@ -263,12 +263,12 @@ namespace LocalAceSwitch
             if(open) Get<ScrollViewer>("BodyScroll").ScrollToTop();
             SizeHome();
         }
-        private double preferredHeight=302;
+        private double preferredHeight=322;
         private void SizeHome()
         {
             if(Window.WindowState!=WindowState.Normal || Get<Border>("DetailsBody").Visibility==Visibility.Visible) return;
             var area=SystemParameters.WorkArea;
-            double target=Math.Min(area.Height, (AtRest ? 302 : 465)+(ToolsOpen ? 48 : 0)+
+            double target=Math.Min(area.Height, (AtRest ? 322 : 465)+(ToolsOpen ? 48 : 0)+
                 (Get<Border>("DisplayRecovery").Visibility==Visibility.Visible ? 58 : 0));
             // Respect manual window sizing. Content stays scrollable on small screens.
             if(Math.Abs(Window.Height-preferredHeight)<1)
@@ -300,12 +300,12 @@ namespace LocalAceSwitch
                 var status=Get<TextBlock>("RunSummary");
                 status.Text=quiet ? "运行正常" : diagnostic.DifferenceSummary ??
                     ("预启动驱动"+state.Driver+"　·　ACE 托盘"+state.Tray);
-                status.Foreground=diagnostic.Differences.Length>0 ? Alert : Muted;
+                status.Foreground=quiet ? Accent : diagnostic.Differences.Length>0 ? Alert : Muted;
             }
             Get<FrameworkElement>("Modes").Visibility=quiet && !expanded ? Visibility.Collapsed : Visibility.Visible;
             bool pending=Current!=null && (Current.Issues.Count!=0 || Current.Edits.Count!=0 || state.Waiting);
             Get<FrameworkElement>("PlanLine").Visibility=pending ? Visibility.Visible : Visibility.Collapsed;
-            Get<FrameworkElement>("Hero").Margin=quiet ? new Thickness(0,23,0,12) : new Thickness(0,19,0,0);
+            Get<FrameworkElement>("Hero").Margin=quiet ? new Thickness(0,14,0,4) : new Thickness(0,19,0,0);
             var button=Get<Button>("QuickSwitch");
             button.Visibility=quiet ? Visibility.Visible : Visibility.Collapsed;
             button.Content=ace ? "切换到日常模式" : "切换到 ACE 模式";

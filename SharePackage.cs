@@ -11,11 +11,24 @@ namespace LocalAceSwitch
     internal static class SharePackage
     {
         internal static byte[] Download(CancellationToken token,IProgress<int> retry,
-            Func<RuleChannel,RuleDocument> active,bool mirror=false)
+            Func<RuleChannel,RuleDocument> active,bool mirror=false,
+            Func<ReleaseInfo,Func<byte[]>,CancellationToken,byte[]> cache=null)
         {
-            return Build(name=>UpdateClient.ReadDocument(name,
-                name=="latest.txt" || name=="share.txt" ? UpdateFeed.ManifestLimit : RuleDocument.Limit,
-                token,retry,mirror),info=>UpdateClient.DownloadWithRetry(info,token,null,retry,mirror),active,token);
+            // The explicit mirror probe must exercise GitHub only, with no cache or primary fallback.
+            if(mirror)
+                return Build(name=>UpdateClient.ReadDocument(name,
+                    name=="latest.txt" || name=="share.txt" ? UpdateFeed.ManifestLimit : RuleDocument.Limit,
+                    token,retry,true),info=>UpdateClient.DownloadWithRetry(info,token,null,retry,true),active,token);
+            var release=UpdateClient.CheckWithRetry(token,retry);
+            byte[] share=UpdateClient.MatchingSetup(release,(backup,cancel)=>
+                UpdateClient.ReadDocument("share.txt",UpdateFeed.ManifestLimit,cancel,retry,false,backup),
+                FeedKey.Xml,token,retry);
+            return Build(name=>name=="latest.txt" ? release.SignedManifest : name=="share.txt" ? share :
+                UpdateClient.ReadDocument(name,RuleDocument.Limit,token,retry),info=>{
+                    var selected=new ReleaseInfo(info,share,release.PreferMirror,release.BothVerified,release.SyncPending);
+                    Func<byte[]> get=()=>UpdateClient.DownloadWithRetry(selected,token,null,retry);
+                    return cache==null ? get() : cache(selected,get,token);
+                },active,token);
         }
 
         internal static byte[] Build(Func<string,byte[]> read,Func<ReleaseInfo,byte[]> download,

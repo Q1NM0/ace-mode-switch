@@ -234,6 +234,10 @@ namespace LocalAceSwitch
             var duplicate=GameStartup.Read(store,game,Key,false,true);
             Require(duplicate.VendorCount==2 && duplicate.VendorNotice.Contains("重复") && !duplicate.Available &&
                 duplicate.Change.Edits.Count==0,"Tray and standard vendor launchers not reported together");
+            Require(duplicate.Sources.Count==2 && duplicate.Sources.All(x=>x.Manager==StartupManager.Logins) &&
+                duplicate.Sources.Any(x=>Same.Equals(x.Name,"Primary") && x.Type.Contains("所有用户") && x.Type.Contains("32 位")) &&
+                duplicate.Sources.Any(x=>Same.Equals(x.Name,"Tray") && x.Type.Contains("当前用户")),
+                "Windows startup provenance must preserve the exact user or machine source");
             store.Seed(Approval+"32","Primary",Marker(3),User);
             var advisory=GameStartup.Read(store,game,Key,false,true);
             Require(advisory.VendorCount==1 && !advisory.NativeOn && advisory.VendorNotice.Contains("日常") &&
@@ -245,6 +249,45 @@ namespace LocalAceSwitch
             Require(GameStartup.Read(store,game,Key,false,true).VendorNotice==null && store.Writes.Count==0,
                 "Disabled or unrelated launcher reported active");
             Console.WriteLine("PASS separate tray login, machine Run32 opt-out, shared platform and unrelated names");
+        }
+
+        private static void CheckStartupManagers()
+        {
+            const string sid="S-1-5-21-1-2-3-1001";
+            var store=new Overlay { MissingRegistration=true };
+            var game=new GameInfo { Launcher=@"D:\Games\Sample\launch.exe" };
+            store.Seed(Run,"MyGame","\""+game.Launcher+"\" --private-argument");
+            var item=GameStartup.Read(store,game,Key,true,true);
+            var sources=new StartupSources(@"LAB\example",sid);
+            sources.TaskEntry(@"\Studio\Open Game",game.Launcher,true,"Logon",true,sid,sid);
+            sources.LinkEntry(@"D:\private\Startup\Sample.lnk",game.Launcher,null,Marker(2),false);
+            sources.LinkEntry(@"C:\shared\Startup\Sample.lnk",game.Launcher,null,Marker(2),true);
+            sources.Apply(item);
+            sources.Apply(item);
+            Require(item.Sources.Count==4 && item.VendorTotal==4 && item.Change.Edits.Count==0 && store.Writes.Count==0,
+                "Repeat annotation must not duplicate, omit or modify existing startup items");
+            Require(item.Sources.Single(x=>x.Manager==StartupManager.Tasks).Name==@"\Studio\Open Game" &&
+                item.Sources.Single(x=>x.Manager==StartupManager.PersonalFolder).Name=="Sample.lnk" &&
+                item.Sources.Single(x=>x.Manager==StartupManager.CommonFolder).Name=="Sample.lnk" &&
+                !item.VendorNotice.Contains("Open Game") && !item.VendorNotice.Contains("Sample.lnk") &&
+                !item.VendorNotice.Contains("MyGame"),"Missing task hierarchy, missing shortcut or local details in summary");
+            var unsafeName=new StartupSource(StartupManager.Tasks,"登录任务","Task\r\n\u202eName");
+            Require(unsafeName.Name=="TaskName","Untrusted multiline or bidirectional label");
+            string system=Environment.SystemDirectory;
+            var login=StartupSource.Management(StartupManager.Logins);
+            var tasks=StartupSource.Management(StartupManager.Tasks);
+            var personal=StartupSource.Management(StartupManager.PersonalFolder);
+            var all=StartupSource.Management(StartupManager.CommonFolder);
+            Require(new[]{login,tasks,personal,all}.All(x=>!x.UseShellExecute && x.WorkingDirectory==system) &&
+                login.FileName==Path.Combine(system,"Taskmgr.exe") && login.Arguments=="/startup" &&
+                tasks.FileName==Path.Combine(system,"mmc.exe") && tasks.Arguments=="\""+Path.Combine(system,"taskschd.msc")+"\"" &&
+                personal.FileName==Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe") &&
+                personal.FileName==all.FileName && personal.Arguments=="shell:startup" && all.Arguments=="\"shell:common startup\"",
+                "Unexpected startup management utility, shell delegation or argument");
+            bool blocked=false;
+            try { StartupSource.Management((StartupManager)99); } catch(ArgumentOutOfRangeException) { blocked=true; }
+            Require(blocked,"Unknown manager not rejected");
+            Console.WriteLine("PASS read-only startup source names, grouping, privacy and fixed Windows destinations without launch");
         }
 
         private static void CheckSwitchChoices(GameInfo game)
@@ -468,7 +511,7 @@ namespace LocalAceSwitch
             try
             {
                 CheckIdentities();
-                CheckVendorNotices(); CheckExternalSources();
+                CheckVendorNotices(); CheckExternalSources(); CheckStartupManagers();
                 CheckAudit();
                 var game = Scan();
                 if (game != null)

@@ -68,7 +68,7 @@ namespace LocalAceSwitch
             var expiry=new DispatcherTimer { Interval=TimeSpan.FromSeconds(85) };
             var rows=new StackPanel();
             Button exit=null;
-            var dialog=Sheet(login?"自启拉伸":"4:3 拉伸",login?
+            var dialog=Sheet(login?"自启拉伸":"游戏拉伸",login?
                 "将为「"+signIn.Game.Name+"」开启拉伸并临时禁用所选监视器。确认画面后启动游戏。":
                 "默认 1568 × 1080。按监视器记住分辨率，匹配缩放后暂时禁用设备。",rows,null,null,b=>exit=b);
             dialog.ShowInTaskbar=true;
@@ -154,7 +154,7 @@ namespace LocalAceSwitch
                     summary.Visibility=login || mode.IsTrial || disabled ? Visibility.Visible : Visibility.Collapsed;
                     summary.Text=mode.Description+(mode.IsTrial ? "  ·  临时新增" : "");
                     scaling.Text=preflight+(automatic?"":"\n请先在显卡设置中选择全屏幕和显示器缩放。");
-                    scaling.Foreground=automatic ? Ink : Alert;
+                    scaling.Foreground=automatic && mode.TargetMode.Hz>=mode.OriginalMode.Hz ? Ink : Alert;
                 }
                 refreshList.IsEnabled=!finished && !active && !working;
                 picker.IsEnabled=!login && refreshList.IsEnabled;

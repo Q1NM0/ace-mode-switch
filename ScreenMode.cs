@@ -43,6 +43,21 @@ namespace LocalAceSwitch
             [FieldOffset(180)] internal uint Flags;
             [FieldOffset(184)] internal uint Hz;
             internal string Resolution { get { return X+"x"+Y; } }
+            internal string Aspect
+            {
+                get
+                {
+                    if(X>0 && Y>0)
+                    {
+                        if(3L*X==4L*Y) return "4:3";
+                        if(9L*X==16L*Y) return "16:9";
+                        if(10L*X==16L*Y) return "16:10";
+                        if(4L*X==5L*Y) return "5:4";
+                    }
+                    return "自定义拉伸";
+                }
+            }
+            internal string Caption { get { return ToString()+" · "+Aspect; } }
 
             internal bool Matches(Mode other)
             {
@@ -181,6 +196,32 @@ namespace LocalAceSwitch
                 mode.Hz>=2 && mode.Hz<=before.Hz;
         }
         internal static Mode[] Choices(string id) { return ChoicesOn(new Windows(),id); }
+        internal static Mode[] ReplacementChoices(string id,string path,Mode original,Mode retained)
+        {
+            return ReplacementChoicesOn(new Windows(),id,path,original,retained);
+        }
+        // While a stretch is retained the active rate may be lower than the
+        // original. Use the rate we will restore as the ceiling for the next one.
+        internal static Mode[] ReplacementChoicesOn(Backend api,string id,string path,Mode original,Mode retained)
+        {
+            lock(Gate)
+            {
+                var current=new ScreenMode(api,id,path,original,retained);
+                var live=current.Read();
+                if(!ValidSaved(original,retained) || (!live.Matches(original) && !live.Matches(retained)))
+                    throw new InvalidOperationException("当前显示与记录不一致，请先恢复显示设置。");
+                var list=SelectChoices(api.Supported(current.DeviceName),original);
+                if(!current.Read().Matches(live))
+                    throw new InvalidOperationException("屏幕配置已变化，请重新选择。");
+                return list;
+            }
+        }
+        private static Mode[] SelectChoices(Mode[] modes,Mode current)
+        {
+            return modes.Where(m=>Usable(m,current) && (m.Resolution!=current.Resolution || m.Resolution==DefaultSize))
+                .OrderByDescending(m=>m.Hz).GroupBy(m=>m.Resolution).Select(g=>g.First())
+                .OrderByDescending(m=>m.Y).ThenByDescending(m=>m.X).ToArray();
+        }
         internal static Mode[] ChoicesOn(Backend api,string id)
         {
             lock(Gate)
@@ -194,9 +235,7 @@ namespace LocalAceSwitch
                 if(!Same.Equals(route.Name,after.Name) || !Same.Equals(route.Path,after.Path) ||
                     !api.Current(after.Name).Matches(current))
                     throw new InvalidOperationException("屏幕配置已变化，请重新选择。");
-                return modes.Where(m=>Usable(m,current) && (m.Resolution!=current.Resolution || m.Resolution==DefaultSize))
-                    .OrderByDescending(m=>m.Hz).GroupBy(m=>m.Resolution).Select(g=>g.First())
-                    .OrderByDescending(m=>m.Y).ThenByDescending(m=>m.X).ToArray();
+                return SelectChoices(modes,current);
             }
         }
         private ScreenMode(Backend api,string id,string size)
@@ -231,7 +270,7 @@ namespace LocalAceSwitch
             else if(target.Hz==0)
                 throw new InvalidOperationException("所选屏幕未提供 1568 × 1080 且不高于 "+original.Hz+" Hz 的可用模式。");
             if(!Read().Matches(original)) throw new InvalidOperationException("当前显示模式已变化，请刷新后再试。");
-            Description=target.ToString();
+            Description=target.Caption;
         }
         internal static ScreenMode Probe(string monitorId,string size=DefaultSize) { return ProbeOn(new Windows(),monitorId,size); }
         internal static ScreenMode ProbeOn(Backend api,string monitorId,string size=DefaultSize)

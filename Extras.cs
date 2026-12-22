@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{5F7D3CE6-4582-4B56-9E51-B01F2C22A3BE}";
+        private const string ProductId = "{96F1841F-146D-4154-A717-8BBB8C4AC30B}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -338,6 +338,39 @@ namespace LocalAceSwitch
         private bool reloadGames;
         private string gameFolder, gameSearch = "";
         private int gameFilter;
+        private void ShowStartupSources(Window sheet,Panel panel,StartupOption option)
+        {
+            foreach(var group in option.Sources.GroupBy(x=>x.Manager))
+            {
+                StartupManager target=group.Key;
+                string where=target==StartupManager.Tasks ? "任务计划程序" :
+                    target==StartupManager.Logins ? "任务管理器的「启动应用」" :
+                    target==StartupManager.CommonFolder ? "公共启动文件夹" : "个人启动文件夹";
+                var row=new DockPanel { Margin=new Thickness(0,8,0,0) };
+                var open=Command("前往管理",delegate {
+                    try
+                    {
+                        using(Process process=Process.Start(StartupSource.Management(target)))
+                            if(process==null) throw new InvalidOperationException();
+                    }
+                    catch(Exception)
+                    {
+                        MessageBox.Show(sheet,"请在 Windows 中手动打开"+where+"，核对列出的名称。","未能打开管理入口",
+                            MessageBoxButton.OK,MessageBoxImage.Information);
+                    }
+                });
+                open.ToolTip="打开"+where+"。请按名称核对，修改后点「重新扫描」。";
+                System.Windows.Automation.AutomationProperties.SetName(open,"前往管理 · "+where);
+                open.Margin=new Thickness(10,0,0,0);
+                open.VerticalAlignment=VerticalAlignment.Top;
+                DockPanel.SetDock(open,Dock.Right);
+                row.Children.Add(open);
+                var names=Line(String.Join("\n",group.Select(x=>x.Type+"　"+x.Name)),Ink);
+                names.VerticalAlignment=VerticalAlignment.Center;
+                row.Children.Add(names);
+                panel.Children.Add(row);
+            }
+        }
         private Window GamesWindow(List<StartupOption> entries)
         {
             var body = new StackPanel();
@@ -459,6 +492,7 @@ namespace LocalAceSwitch
                     sheet.Close();
                 }, !option.Enabled && option.Available);
                 toggle.IsEnabled = option.Available;
+                toggle.VerticalAlignment = VerticalAlignment.Top;
                 toggle.Margin = new Thickness(16,1,0,0);
                 DockPanel.SetDock(toggle,Dock.Right);
                 head.Children.Add(toggle);
@@ -469,6 +503,7 @@ namespace LocalAceSwitch
                 if(option.VendorNotice!=null) titleBlock.Children.Add(Line(option.VendorNotice,Alert));
                 head.Children.Add(titleBlock);
                 panel.Children.Add(head);
+                ShowStartupSources(sheet,panel,option);
                 if (option.Game != null)
                 {
                     var evidence = option.Game.Evidence;
@@ -698,7 +733,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.30　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.31　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };

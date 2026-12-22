@@ -13,9 +13,16 @@ namespace LocalAceSwitch
         internal readonly Version Version;
         internal readonly string FileName, Sha256, Notes;
         internal readonly long Size;
+        // Transport hints, never part of the signed document or its format.
+        internal readonly bool PreferMirror, BothVerified, SyncPending;
+        internal readonly byte[] SignedManifest;
 
         internal ReleaseInfo(Version version, string fileName, long size, string digest, string notes)
         { Version = version; FileName = fileName; Size = size; Sha256 = digest; Notes = notes; }
+
+        internal ReleaseInfo(ReleaseInfo verified,byte[] manifest,bool mirror,bool both,bool pending)
+            : this(verified.Version,verified.FileName,verified.Size,verified.Sha256,verified.Notes)
+        { SignedManifest=manifest; PreferMirror=mirror; BothVerified=both; SyncPending=pending; }
 
         internal bool IsNewer(Version current)
         {

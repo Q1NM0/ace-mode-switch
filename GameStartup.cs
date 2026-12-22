@@ -25,6 +25,7 @@ namespace LocalAceSwitch
             }
         }
         // Additional evidence is never part of a write plan or eligibility check.
+        internal readonly List<StartupSource> Sources=new List<StartupSource>();
         internal string[] OtherSources=new string[0];
         internal int VendorTotal { get { return VendorCount+OtherSources.Length; } }
         internal string VendorNotice { get { return NoticeFor(ManagedOn); } }
@@ -261,6 +262,8 @@ namespace LocalAceSwitch
                 if (!Allowed(p,hive,group,name)) continue;
                 if (hive==Machine && p.Value(User,View,Run,name)==null && !Allowed(p,User,group,name)) continue;
                 option.VendorCount++;
+                string scope=hive==User ? "当前用户" : view==View ? "所有用户" : "所有用户 · 32 位";
+                option.Sources.Add(new StartupSource(StartupManager.Logins,"Windows 登录项 · "+scope,name));
                 // Secondary tray entries and shared platforms are advisory only.
                 if(primary && !option.Shared)
                 {

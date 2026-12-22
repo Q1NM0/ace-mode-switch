@@ -637,6 +637,11 @@ namespace LocalAceSwitch
             var scale=NvidiaScale.Capture(()=>scaling,(was,wanted)=>{ ++writes; });
             var plan=f.Probe();
             string text=plan.PreflightOn(true,list,scale);
+            Require(plan.Description.Contains("自定义拉伸") && !plan.Description.Contains("4:3"),"1568 x 1080 is a custom stretch");
+            f.Modes.Add(Value(144,1440,1080));
+            f.Modes.Add(Value(144,1280,960));
+            foreach(string size in new[]{"1440x1080","1280x960"})
+                Require(Display.ProbeOn(f,Id,size).Description.Contains("4:3"),"true 4:3 must be labelled");
             Require(text.Contains("预检") && text.Contains("监视器") && text.Contains("144 Hz") &&
                 text.Contains("缩放已匹配"),"preflight identifies selected screen, rate and scaling");
             selected.Problem=22;
@@ -654,7 +659,7 @@ namespace LocalAceSwitch
             scaling=5;
             scale=NvidiaScale.Capture(()=>scaling,(was,wanted)=>{ ++writes; });
             text=plan.PreflightOn(true,list,scale);
-            Require(text.Contains("120 Hz") && text.Contains("144") && text.Contains("将切换"),
+            Require(text.Contains("120 Hz") && text.Contains("144") && text.Contains("将降至") && text.Contains("将切换"),
                 "lower supported refresh and pending scaling disclosed");
             var manual=NvidiaScale.Capture(()=>0,(was,wanted)=>{ ++writes; });
             Require(plan.PreflightOn(false,list,manual).Contains("手动"),"unknown scaling is not verified");
@@ -693,6 +698,22 @@ namespace LocalAceSwitch
                 catch(InvalidOperationException e) { Console.WriteLine("Unavailable: "+e.Message); }
             }
         }
+        private static void Replacement()
+        {
+            var f=new Fake();
+            var original=f.Now;
+            f.Now=Value(120);
+            f.Modes.Add(Value(144,1440,1080));
+            var choices=Display.ReplacementChoicesOn(f,Id,"link2",original,f.Now);
+            Require(choices.Any(m=>m.Matches(Value(144,1440,1080))) &&
+                choices.Single(m=>m.X==1568).Hz==144 && !choices.Any(m=>m.Matches(original)),
+                "Replacement must match original refresh ceiling, not retained rate");
+            Refused(()=>Display.ReplacementChoicesOn(f,Id,"other",original,f.Now));
+            f.Now=Value(60);
+            Refused(()=>Display.ReplacementChoicesOn(f,Id,"link2",original,Value(120)));
+            Require(f.Tests==0 && f.Persists==0 && f.Writes.Count==0 && f.TrialProbes==0,"Read-only replacement selection");
+            Console.WriteLine("PASS retained scheme list, original rate cap and exact screen identity");
+        }
         private static void Reopen()
         {
             var f=new Fake();
@@ -728,7 +749,7 @@ namespace LocalAceSwitch
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
                 if(args.Length!=0) return 2;
-                Reopen(); Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
+                Replacement(); Reopen(); Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }
             catch(Exception e) { Console.Error.WriteLine(e);return 1; }
