@@ -13,6 +13,119 @@ using System.Threading.Tasks;
 
 namespace LocalAceSwitch
 {
+    // A name alone never grants deletion rights. Keep the original signed receipt
+    // for each verified installer, then revalidate both files before cleanup.
+    internal sealed class PackageInventory
+    {
+        internal static string BundleName
+        {
+            get
+            {
+                using(var identity=System.Security.Principal.WindowsIdentity.GetCurrent())
+                    return "ace-share-"+identity.User.Value+".zip";
+            }
+        }
+        private readonly System.Collections.Generic.Dictionary<string,string> obsolete=
+            new System.Collections.Generic.Dictionary<string,string>(StringComparer.Ordinal);
+        internal int Count { get { return obsolete.Count; } }
+        internal long Bytes { get; private set; }
+        internal long Reclaim { get; private set; }
+        internal bool Limited { get; private set; }
+        private const string Receipt=".verified";
+        private static readonly System.Text.RegularExpressions.Regex PackageName=
+            new System.Text.RegularExpressions.Regex(@"\AACE-Mode-Switch-[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,5}-x64\.(exe|msi)\z");
+        private static readonly System.Text.RegularExpressions.Regex PartialName=
+            new System.Text.RegularExpressions.Regex(@"\Aace-S-[0-9-]{3,160}-[A-F0-9]{64}\.resume\z");
+
+        internal static void Mark(string path,ReleaseInfo info)
+        {
+            // If the cache cannot hold a receipt, still allow a verified install.
+            if(info.SignedManifest==null || info.SignedManifest.Length>UpdateFeed.ManifestLimit) return;
+            string proof=path+Receipt;
+            try
+            {
+                using(var file=new FileStream(proof,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    file.Write(info.SignedManifest,0,info.SignedManifest.Length);
+                    file.Flush(true);
+                }
+            }
+            catch(IOException) {}
+            catch(UnauthorizedAccessException) {}
+        }
+
+        private static ReleaseInfo Verify(string file,string key,Action<string,bool> check)
+        {
+            string proof=file+Receipt;
+            check(proof,false);
+            var size=new FileInfo(proof).Length;
+            if(size<1 || size>UpdateFeed.ManifestLimit) throw new InvalidDataException();
+            var raw=File.ReadAllBytes(proof);
+            var info=file.EndsWith(".exe",StringComparison.Ordinal) ? UpdateFeed.VerifySetup(raw,key) :
+                UpdateFeed.Verify(raw,key);
+            if(info.FileName!=Path.GetFileName(file)) throw new InvalidDataException();
+            check(file,false);
+            using(var input=File.OpenRead(file)) UpdateFeed.VerifyPackage(input,info);
+            return info;
+        }
+
+        internal static PackageInventory Scan(string root,Version installed,string key,Action<string,bool> check)
+        {
+            check(root,true);
+            var result=new PackageInventory();
+            string dir=Path.Combine(root,"Updates");
+            if(!Directory.Exists(dir)) return result;
+            check(dir,true);
+            var current=new Version(installed.ToString(3));
+            int seen=0;
+            foreach(var file in Directory.EnumerateFiles(dir))
+            {
+                if(++seen>512) { result.Limited=true; break; }
+                string name=Path.GetFileName(file);
+                bool installer=PackageName.IsMatch(name);
+                if(!installer && name!=BundleName && !PartialName.IsMatch(name)) continue;
+                try
+                {
+                    check(file,false);
+                    long size=new FileInfo(file).Length;
+                    result.Bytes+=size;
+                    if(!installer || !File.Exists(file+Receipt)) continue;
+                    var info=Verify(file,key,check);
+                    long meta=new FileInfo(file+Receipt).Length;
+                    result.Bytes+=meta;
+                    if(info.Version>=current) continue;
+                    result.obsolete.Add(name,info.Sha256);
+                    result.Reclaim+=size+meta;
+                }
+                catch(Exception) { result.Limited=true; }
+            }
+            return result;
+        }
+
+        internal int Clean(string root,Version installed,string key,Action<string,bool> check)
+        {
+            check(root,true);
+            string dir=Path.Combine(root,"Updates");
+            check(dir,true);
+            int removed=0;
+            foreach(var item in obsolete)
+            {
+                string path=Path.Combine(dir,item.Key);
+                try
+                {
+                    check(dir,true);
+                    var actual=Verify(path,key,check);
+                    if(actual.Version>=new Version(installed.ToString(3)) || actual.Sha256!=item.Value) continue;
+                    File.Delete(path);
+                    File.Delete(path+Receipt);
+                    removed++;
+                }
+                catch(Exception) { /* Keep anything unverified, changed or in use. */ }
+            }
+            return removed;
+        }
+    }
+
     internal sealed class ReleaseSyncException : Exception
     {
         internal ReleaseSyncException() : base("版本正在同步，请稍后重试。") {}
@@ -571,6 +684,7 @@ namespace LocalAceSwitch
             }
             CheckPath(package);
             using (var read = File.OpenRead(package)) UpdateFeed.VerifyPackage(read,info);
+            PackageInventory.Mark(package,info);
             return package;
         }
 

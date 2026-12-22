@@ -13,13 +13,13 @@ using System.Windows.Threading;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
-// Exercise the original 4.30 assembly. No recompilation of its update code, disk staging,
+// Exercise the original 4.31 assembly. No recompilation of its update code, disk staging,
 // production entry point, button clicks, installer invocation, or changes to preferences.
 internal static class PreviousClientTests
 {
-    private const string ClientHash = "38D913C823716B17F5858B7A17A3F28E74578ED891D3F2378DA5F8227E6CFBB5";
+    private const string ClientHash = "C647A28408CA703EDC2298ABA5B9F0AC239BFE609625D986BDA55CCD64F6025B";
     private const string Endpoint = "https://ace-mode-updates.mighty-cream-5687.chatgpt.site/latest.txt";
-    private const string PackageName = "ACE-Mode-Switch-4.31.0-x64.msi";
+    private const string PackageName = "ACE-Mode-Switch-4.32.0-x64.msi";
     private const int PackageLimit = 32 * 1024 * 1024;
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.NonPublic;
     private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
@@ -87,7 +87,7 @@ internal static class PreviousClientTests
             new WindowInteropHelper(owner).EnsureHandle();
             type.GetMethod("ShowUpdateIndicator",Instance).Invoke(ui,new object[] { verified });
             var badge = (Button)owner.FindName("Updates");
-            Require((badge.Content as string) == "发现新版", "The 4.30 update indicator did not change.");
+            Require((badge.Content as string) == "发现新版", "The 4.31 update indicator did not change.");
             panel = (Window)type.GetMethod("UpdatePanel",Instance).Invoke(ui,null);
             panel.ShowActivated = false;
             panel.ShowInTaskbar = false;
@@ -100,12 +100,12 @@ internal static class PreviousClientTests
             panel.UpdateLayout();
             var download = panel.Tag as Button;
             string visible = String.Join("\n",Labels(panel));
-            Require(visible.Contains("当前版本　v4.30.0") && visible.Contains("发现新版 v4.31.0") &&
+            Require(visible.Contains("当前版本　v4.31.0") && visible.Contains("发现新版 v4.32.0") &&
                 visible.Contains("版本签名已验证") && visible.Contains(Value<string>(verified,"Notes")),
                 "The original update panel did not display the verified release and notes.");
             Require(download != null && Window.GetWindow(download) == panel && download.IsVisible &&
                 download.IsEnabled && (download.Content as string) == "下载更新", "Download button missing or disabled.");
-            Console.WriteLine("PASS Original WPF panel: 4.30.0 -> 4.31.0, verified notes and download button (no click).");
+            Console.WriteLine("PASS Original WPF panel: 4.31.0 -> 4.32.0, verified notes and download button (no click).");
         }
         finally
         {
@@ -118,23 +118,23 @@ internal static class PreviousClientTests
     private static void Run(bool online, string location, string oldExe, string reference)
     {
         // Assembly.Load(byte[]) leaves Assembly.Location empty. The original
-        // 4.30 rule panel resolves its installed/data folders from that path.
+        // 4.31 rule panel resolves its installed/data folders from that path.
         string full = Path.GetFullPath(oldExe);
         Assembly assembly;
         using (var locked = new FileStream(full,FileMode.Open,FileAccess.Read,FileShare.Read))
         {
             var bytes = ReadLocal(full,4 * 1024 * 1024);
-            Require(Digest(bytes) == ClientHash, "Expected the original published 4.30 executable.");
+            Require(Digest(bytes) == ClientHash, "Expected the original published 4.31 executable.");
             assembly = Assembly.LoadFile(full);
         }
         var feed = assembly.GetType("LocalAceSwitch.UpdateFeed",true);
         var client = assembly.GetType("LocalAceSwitch.UpdateClient",true);
         var current = (Version)client.GetField("Current",Static).GetValue(null);
-        Require(current == new Version(4,30,0,0) && current == assembly.GetName().Version,
+        Require(current == new Version(4,31,0,0) && current == assembly.GetName().Version,
             "Unexpected original client version.");
         var address = (Uri)client.GetField("Address",Static).GetValue(null);
         Require(address.AbsoluteUri == Endpoint, "Unexpected historical feed address.");
-        Console.WriteLine("PASS Pinned 4.30.0.0 executable and original HTTPS endpoint.");
+        Console.WriteLine("PASS Pinned 4.31.0.0 executable and original HTTPS endpoint.");
 
         object release;
         if (online)
@@ -153,13 +153,13 @@ internal static class PreviousClientTests
             for (int n = 0; n < 5; n++) offset = Array.IndexOf(altered,(byte)10,offset) + 1;
             altered[offset] = (byte)(altered[offset] == 'A' ? 'B' : 'A');
             ExpectRejection(delegate { verify.Invoke(null,new object[] { altered, key }); });
-            Console.WriteLine("PASS 4.30 rejected modified signed release notes.");
+            Console.WriteLine("PASS 4.31 rejected modified signed release notes.");
         }
         var newer = release.GetType().GetMethod("IsNewer",Instance);
-        Require(Value<Version>(release,"Version") == new Version(4,31,0) &&
+        Require(Value<Version>(release,"Version") == new Version(4,32,0) &&
             Value<string>(release,"FileName") == PackageName &&
             (bool)newer.Invoke(release,new object[] { current }) &&
-            !(bool)newer.Invoke(release,new object[] { new Version(4,31,0,0) }),
+            !(bool)newer.Invoke(release,new object[] { new Version(4,32,0,0) }),
             "Wrong release, filename or version comparison.");
         byte[] data = online
             ? (byte[])client.GetMethod("Download",Static).Invoke(null,new object[] { release, CancellationToken.None, null })
@@ -180,7 +180,7 @@ internal static class PreviousClientTests
         using (var invalid = new MemoryStream(changed,false))
             ExpectRejection(delegate { verifyPackage.Invoke(null,new object[] { invalid,release }); });
         Console.WriteLine("PASS {0}: verified signature and MSI, rejected changed bytes. Bytes={1} SHA256={2}",
-            online ? "4.30 HTTPS client" : "4.30 offline client", data.Length, digest);
+            online ? "4.31 HTTPS client" : "4.31 offline client", data.Length, digest);
         CheckPanel(assembly,release);
     }
 

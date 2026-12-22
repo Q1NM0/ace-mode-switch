@@ -9,7 +9,7 @@ namespace LocalAceSwitch
         private static int count;
         private static void Check(bool ok, string label)
         {
-            if (!ok) throw new Exception(label);
+            if (!ok) { Console.Error.WriteLine("FAIL "+label); throw new Exception(label); }
             count++;
         }
         private static Snapshot Sample(bool ace)
@@ -76,6 +76,15 @@ namespace LocalAceSwitch
             Check(report.Contains("AntiCheatExpert Protection") && report.Contains("拒绝访问") &&
                 !report.Contains("SecretName") && !report.Contains("D:\\"),"Runtime report privacy");
             Check(Diagnostics.SupportReport(null,false,true).Contains("未能完成检查"),"Unavailable snapshot");
+            s.Components.GameUncertain=true;
+            Check(Diagnostics.SupportReport(s,false,false).Contains("游戏占用　无法核实"),"Report must explain uncertain occupancy");
+            s.Components.GameUncertain=false;
+            s.Components.GameActive=true;
+            s.Components.GameProcesses=3;
+            s.Components.TrayClientProcesses=2;
+            var busyReport=Diagnostics.SupportReport(s,false,false);
+            Check(busyReport.Contains("游戏相关进程 3") && busyReport.Contains("已识别启动器进程 2") &&
+                busyReport.Contains("极简启动") && !busyReport.Contains("SecretName"),"Report needs safe counts only");
             s=Sample(false);
             Check(Diagnostics.Review(s,true).Tone == TrayTone.Daily,"daily color");
             s.Daily.InactiveMissing = new[]{"old1","old2","old3","old4"};

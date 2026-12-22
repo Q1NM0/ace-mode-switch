@@ -112,10 +112,10 @@ namespace LocalAceSwitch
             var patch = UpdateFeed.Verify(Sign(key,Fields("4.1.10","新")),publicKey);
             Require(patch.IsNewer(new Version(4,1,9,999)) && !patch.IsNewer(new Version(4,2,0)),
                 "Patch numbers must be compared numerically");
-            var release = UpdateFeed.Verify(Sign(key,Fields("4.31.0","升级")),publicKey);
-            Require(release.FileName == "ACE-Mode-Switch-4.31.0-x64.msi" && release.IsNewer(new Version(4,30,0,0)) &&
-                !release.IsNewer(new Version(4,31,0,0)) && !release.IsNewer(new Version(4,32,0,0)),
-                "Offer 4.31 to the previous client only, not to installed or newer clients");
+            var release = UpdateFeed.Verify(Sign(key,Fields("4.32.0","升级")),publicKey);
+            Require(release.FileName == "ACE-Mode-Switch-4.32.0-x64.msi" && release.IsNewer(new Version(4,31,0,0)) &&
+                !release.IsNewer(new Version(4,32,0,0)) && !release.IsNewer(new Version(4,33,0,0)),
+                "Offer 4.32 to the previous client only, not to installed or newer clients");
             var upper = Fields("255.255.65535",new string('测',400));
             upper[3] = MaxSize.ToString(CultureInfo.InvariantCulture);
             var max = UpdateFeed.Verify(Sign(key,upper),publicKey);
@@ -377,9 +377,9 @@ namespace LocalAceSwitch
             Reject(()=>UpdateClient.AcceptBody(partial,new MemoryStream(six),200,null,6,5,token,null),"oversize response");
             var mirror=UpdateClient.Mirror("latest.txt");
             Require(mirror.Host=="github.com" && mirror.AbsolutePath.EndsWith("/releases/latest/download/latest.txt"),"wrong mirror");
-            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.31.0/latest.txt");
+            var link=UpdateClient.Redirect(mirror,"https://github.com/Q1NM0/ace-mode-switch/releases/download/v4.32.0/latest.txt");
             Reject(()=>UpdateClient.Redirect(link,"http://release-assets.githubusercontent.com/github-production-release-asset/1499013706/asset"),"downgrade");
-            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.31.0/latest.txt"),"foreign release");
+            Reject(()=>UpdateClient.Redirect(link,"https://github.com/other/repo/releases/download/v4.32.0/latest.txt"),"foreign release");
             Reject(()=>UpdateClient.Redirect(link,"https://release-assets.githubusercontent.com/github-production-release-asset/45/asset"),"foreign asset");
             Reject(()=>UpdateClient.Redirect(UpdateClient.Address,link.AbsoluteUri),"primary redirect");
             Reject(()=>UpdateClient.Mirror("../other.zip"),"path escape");
@@ -387,17 +387,17 @@ namespace LocalAceSwitch
         }
         private static void CheckPublishLag(RSACryptoServiceProvider key,string publicKey)
         {
-            var older=Sign(key,Fields("4.30.0"));
-            var newer=Sign(key,Fields("4.31.0"));
+            var older=Sign(key,Fields("4.31.0"));
+            var newer=Sign(key,Fields("4.32.0"));
             int primary=0,mirror=0;
             var info=UpdateClient.ResolveRelease((backup,token)=>{
                 if(backup) { Interlocked.Increment(ref mirror); return newer; }
                 Interlocked.Increment(ref primary); return older;
-            },publicKey,new Version(4,30,0),CancellationToken.None,null,delegate {});
-            Require(primary==2 && mirror==2 && info.Version==new Version(4,31,0) &&
+            },publicKey,new Version(4,31,0),CancellationToken.None,null,delegate {});
+            Require(primary==2 && mirror==2 && info.Version==new Version(4,32,0) &&
                 info.PreferMirror && info.SyncPending,"Prefer newer signed release after one synchronization retry");
             int waits=0;
-            var installed=new Version(4,30,0);
+            var installed=new Version(4,31,0);
             var no=CancellationToken.None;
             var synced=UpdateClient.ResolveRelease((backup,token)=>backup || waits==1 ? newer : older,
                 publicKey,installed,no,null,d=>{ waits++; Require(d==TimeSpan.FromSeconds(1),"sync delay"); });
@@ -411,7 +411,7 @@ namespace LocalAceSwitch
                     return newer;
                 },publicKey,installed,no,null,d=>waits++);
                 Require(!single.BothVerified && single.PreferMirror!=unreachable &&
-                    waits==0 && !single.SyncPending && single.Version==new Version(4,31,0),"one reachable source");
+                    waits==0 && !single.SyncPending && single.Version==new Version(4,32,0),"one reachable source");
             }
             var primaryOnly=UpdateClient.ResolveRelease((backup,token)=>{
                 if(!backup) return newer;
@@ -423,7 +423,7 @@ namespace LocalAceSwitch
                 "blocked mirror must not delay a verified site for the full network timeout");
             var primaryAhead=UpdateClient.ResolveRelease((backup,token)=>backup ? older : newer,
                 publicKey,installed,no,null,delegate {});
-            Require(!primaryAhead.PreferMirror && primaryAhead.SyncPending && primaryAhead.Version==new Version(4,31,0),
+            Require(!primaryAhead.PreferMirror && primaryAhead.SyncPending && primaryAhead.Version==new Version(4,32,0),
                 "newer primary wins over lagging backup");
             int attempts=0;
             try {
@@ -437,13 +437,13 @@ namespace LocalAceSwitch
                 if(backup) throw new WebException("trust",WebExceptionStatus.TrustFailure);
                 return newer;
             },publicKey,installed,no,null,d=>waits++),"TLS rejection");
-            var conflict=Sign(key,Fields("4.31.0","other"));
+            var conflict=Sign(key,Fields("4.32.0","other"));
             foreach(byte[] bad in new[]{conflict,new byte[]{0}})
                 Reject(()=>UpdateClient.ResolveRelease((backup,token)=>backup ? bad : newer,publicKey,installed,no,
                     null,d=>waits++),"signed version conflict or invalid manifest");
             Require(waits==0,"integrity errors must stop without retry");
             try {
-                UpdateClient.ResolveRelease((backup,token)=>older,publicKey,new Version(4,31,0),no,null,d=>waits++);
+                UpdateClient.ResolveRelease((backup,token)=>older,publicKey,new Version(4,32,0),no,null,d=>waits++);
                 throw new Exception("stale releases");
             } catch(ReleaseSyncException) { Require(waits==1,"both sites stale, one bounded retry"); }
             using(var stop=new CancellationTokenSource())
@@ -454,11 +454,11 @@ namespace LocalAceSwitch
                     throw new Exception("cancellation ignored during sync wait");
                 } catch(OperationCanceledException) { Require(stop.IsCancellationRequested,"cancel sync"); }
             }
-            var shell=Fields("4.31.0");
+            var shell=Fields("4.32.0");
             shell[0]="ACE-MODE-SHARE-X64-V1";
             shell[2]=Path.ChangeExtension(shell[2],".exe");
             var setup=Sign(key,shell);
-            shell[1]="4.30.0";
+            shell[1]="4.31.0";
             shell[2]=Path.ChangeExtension(FileFor(shell[1]),".exe");
             var lateSetup=Sign(key,shell);
             waits=0;
@@ -476,7 +476,7 @@ namespace LocalAceSwitch
         }
         private static void PackageReuse(RSACryptoServiceProvider key,string publicKey)
         {
-            var info=UpdateFeed.Verify(Sign(key,Fields("4.31.0")),publicKey);
+            var info=UpdateFeed.Verify(Sign(key,Fields("4.32.0")),publicKey);
             var folder=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),Guid.NewGuid().ToString("N"))).FullName;
             string cache=Path.Combine(folder,"Updates");
             string path=Path.Combine(cache,info.FileName);
@@ -512,6 +512,46 @@ namespace LocalAceSwitch
                 Directory.Delete(folder);
             }
             Console.WriteLine("PASS verified package reuse across checks, cache content and ACL rejection");
+            var signed=Sign(key,Fields("4.31.0"));
+            var old=new ReleaseInfo(UpdateFeed.Verify(signed,publicKey),signed,false,false,false);
+            Directory.CreateDirectory(folder);
+            string package=UpdateClient.Stage(folder,old,Package);
+            Require(File.Exists(package+".verified"),"Signed receipt for cleanup missing");
+            var current=new Version(4,32,0,0);
+            Action<string,bool> secure=(where,directory)=>Require(where==folder || where==cache ||
+                Path.GetDirectoryName(where)==cache,"cleanup escaped Updates");
+            var unknown=Path.Combine(cache,"ACE-Mode-Switch-4.29.0-x64.exe");
+            var recent=UpdateClient.Stage(folder,new ReleaseInfo(info,Sign(key,Fields("4.32.0")),false,false,false),Package);
+            var futureSigned=Sign(key,Fields("4.33.0"));
+            var future=UpdateClient.Stage(folder,new ReleaseInfo(UpdateFeed.Verify(futureSigned,publicKey),futureSigned,false,false,false),Package);
+            var zip=Path.Combine(cache,PackageInventory.BundleName);
+            File.WriteAllBytes(unknown,Package);
+            File.WriteAllBytes(zip,new byte[]{1,2,3});
+            File.WriteAllBytes(Path.Combine(folder,"settings"),new byte[]{4});
+            try
+            {
+                var scan=PackageInventory.Scan(folder,current,publicKey,secure);
+                Require(scan.Count==1 && scan.Reclaim==signed.Length+Package.Length &&
+                    scan.Bytes>scan.Reclaim,"cleanup candidates and bytes");
+                File.WriteAllBytes(package,new byte[]{2});
+                Require(scan.Clean(folder,current,publicKey,secure)==0 && File.Exists(package),"changed file kept");
+                File.WriteAllBytes(package,Package);
+                File.WriteAllBytes(package+".verified",futureSigned);
+                Require(scan.Clean(folder,current,publicKey,secure)==0 && File.Exists(package),"wrong receipt kept");
+                File.WriteAllBytes(package+".verified",signed);
+                Require(scan.Clean(folder,current,publicKey,secure)==1 && !File.Exists(package) &&
+                    !File.Exists(package+".verified") && File.Exists(unknown) && File.Exists(zip) &&
+                    File.Exists(recent) && File.Exists(future) && File.Exists(Path.Combine(folder,"settings")),
+                    "current, future, unknown and settings must survive");
+                Console.WriteLine("PASS cache summary and signed stale package cleanup with tamper protection");
+            }
+            finally
+            {
+                foreach(var name in new[]{package,package+".verified",unknown,recent,recent+".verified",future,future+".verified",
+                    zip,Path.Combine(folder,"settings")}) File.Delete(name);
+                Directory.Delete(cache);
+                Directory.Delete(folder);
+            }
         }
         internal static int Main()
         {

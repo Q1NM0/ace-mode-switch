@@ -114,6 +114,45 @@ namespace LocalAceSwitch
             Refused(()=>Display.RecoveryInfoOn(f,Id,plan.Link,plan.OriginalMode,false));
             Console.WriteLine("PASS per-screen custom mode eligibility, exact restore and component checks (mock)");
         }
+        private static void DesktopStatus()
+        {
+            var f=new Fake { Now=Value(720,1568,1080) };
+            f.Map=new[]{new Route{Name=Name,Path="link2",Preferred=()=>Value(60,1920,1080)}};
+            var item=new MonitorItem { Id=Id };
+            Func<Display.Status> inspect=()=>Display.InspectDesktopOn(f,()=>new[]{item});
+            Require(inspect().Label=="非原生显示","no record cannot prove the desktop uses the preferred dimensions");
+            f.Now=Value(720,1920);
+            Require(inspect().Label=="原生显示","refresh rate alone is not a change of preferred resolution");
+            item.Problem=22;
+            Require(inspect().Label=="显示异常" && inspect().Reason.Contains("禁用"),"disabled primary with no retained record");
+            item.Problem=31;
+            Require(inspect().Label=="显示异常","Windows reports device problem");
+            item.Problem=-1;
+            Require(inspect().Label=="待核对","unreadable PnP status");
+            item.Problem=0;
+            f.Now=Value(144,1080,1920); f.Now.Orientation=1;
+            Require(inspect().Label=="原生显示","portrait primary rotates preferred dimensions");
+            f.Now=Value(720,1920);
+            var original=f.Map[0];
+            f.Map=new[]{new Route{Name=@"\\.\DISPLAY7",Path="other",Top=-1200},original};
+            Require(inspect().Label=="原生显示","use desktop origin, never first enumerated output");
+            f.Map[0].Top=0;
+            Require(inspect().Label=="待核对","clone with two targets at desktop origin");
+            f.Map=new[]{original};
+            f.Paths=new string[0];
+            Require(inspect().Label=="待核对","cannot prove primary device by display number alone");
+            f.Paths=new[]{"LINK2"};
+            original.Preferred=()=>new ModeValue();
+            Require(inspect().Label=="待核对" && inspect().Current.X==1920,"unknown preferred size preserves live pixels");
+            original.Preferred=()=>{throw new InvalidOperationException("SECRET");};
+            Require(inspect().Label=="待核对" && !inspect().Reason.Contains("SECRET"),"never propagate driver errors");
+            original.Preferred=()=>Value(60,1920);
+            f.OnRead=x=>x.Map=new[]{new Route{Name=Name,Path="replaced"}};
+            Require(inspect().Label=="待核对","hot-plug during check");
+            Require(f.Tests==0 && f.Writes.Count==0 && f.Persists==0 && f.TrialProbes==0 && f.SavedReads==0,
+                "desktop status never tests, saves or changes a mode");
+            Console.WriteLine("PASS actual primary, preferred dimensions, rotation, disabled/unknown, clone and hot-plug, read only");
+        }
         private static void HomeReadout()
         {
             var f=new Fake { ExpectedName=null,Now=Value(720,1920,1080) };
@@ -748,7 +787,14 @@ namespace LocalAceSwitch
             try
             {
                 if(args.Length==1 && args[0]=="--list") { Inspect();return 0; }
+                if(args.Length==1 && args[0]=="--desktop")
+                {
+                    var status=Display.InspectDesktop();
+                    Console.WriteLine("READ ONLY {0} {1} {2}",status.Label,status.Current,status.Reason);
+                    return 0;
+                }
                 if(args.Length!=0) return 2;
+                DesktopStatus();
                 Replacement(); Reopen(); Preflight(); CustomPlan(); HomeReadout(); PersistedModes(); PersistentGuards(); SavedRestore(); SavedGuard(); AutoRestore(); RestoreRaces(); RefuseStaleRestore();
                 Levels(); Reject(); Recheck(); Recovery(); Trial(); return 0;
             }

@@ -215,6 +215,46 @@ internal static class GameListTests
         }
         finally { dialog.Close(); }
     }
+    private static void NativePreset(object ui,IList items)
+    {
+        var games=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
+        var type=Model("ModeWindow").GetNestedType("SwitchStretch",BindingFlags.NonPublic);
+        var choice=Activator.CreateInstance(type,true);
+        var monitor=Activator.CreateInstance(Model("MonitorItem"),true);
+        const string id=@"DISPLAY\FAKE\123";
+        Set(monitor,"Id",id);
+        Set(monitor,"Name","虚拟屏幕");
+        var screens=Array.CreateInstance(Model("MonitorItem"),1);
+        screens.SetValue(monitor,0);
+        Set(choice,"Screens",screens);
+        Set(choice,"Monitor",monitor);
+        Set(choice,"Selected",true);
+        Set(choice,"Previous",new[]{"switch",id});
+        var profiles=Array.CreateInstance(Model("GamePreset"),1);
+        profiles.SetValue(Activator.CreateInstance(Model("GamePreset"),Members,null,
+            new object[]{"china",id,"1440x1080",false,false},null),0);
+        Set(type.GetField("Preferences",Members).GetValue(choice),"Presets",profiles);
+        var options=Activator.CreateInstance(Model("ModeWindow").GetNestedType("SwitchOptions",BindingFlags.NonPublic),true);
+        Set(options,"Games",games);
+        var plan=Model("StartupOption").GetField("Change",Members).GetValue(items[0]);
+        var view=(Window)Model("ModeWindow").GetMethod("ReviewSwitch",Members).Invoke(ui,
+            new object[]{Enum.Parse(Model("Mode"),"Ace"),plan,choice,options});
+        view.ShowInTaskbar=view.ShowActivated=false;
+        view.Opacity=0;
+        view.WindowStartupLocation=WindowStartupLocation.Manual;
+        view.Left=view.Top=-22000;
+        view.Show();
+        try
+        {
+            Layout(view);
+            Check(Find<CheckBox>(view,"SwitchGameSelected").IsChecked==true &&
+                Find<CheckBox>(view,"LinkStretch").IsChecked==false &&
+                !(bool)Model("GameChoices").GetProperty("Changed",Members).GetValue(games,null),
+                "Initial game should recall its native preset without changing actual startup choices");
+            Console.WriteLine("PASS initial game recalls native screen setting and preserves real login choice");
+        }
+        finally {view.Close();}
+    }
     private static void Scheme(object ui,IList items)
     {
         var games=Activator.CreateInstance(Model("GameChoices"),Members,null,new object[]{items},null);
@@ -243,6 +283,10 @@ internal static class GameListTests
             stretch.IsChecked=true;
             var ok=Find<Button>(view,"ApplyScheme");
             Check(!ok.IsEnabled,"Missing monitor should prevent stretch");
+            picker.SelectedIndex=0;
+            var save=Find<Button>(view,"SaveDisplayPreset");
+            Check(save.IsVisible && !save.IsEnabled && Object.Equals(save.Content,"仅保存方案"),
+                "A game can only be saved when its screen is known");
             Check(!(bool)Model("GameChoices").GetProperty("Changed",Members).GetValue(games,null),
                 "Changed game startup in a display-only dialog");
             Console.WriteLine("PASS temporary scheme, independent game selection, no mode/startup/reboot changes");
@@ -256,6 +300,7 @@ internal static class GameListTests
         var original=record.GetType().GetField("Original",Members).GetValue(record);
         Set(original,"X",1920u);Set(original,"Y",1080u);Set(original,"Hz",144u);
         Set(record,"Original",original);
+        Set(record,"Monitor",@"DISPLAY\FAKE\123");
         var target=record.GetType().GetField("Target",Members).GetValue(record);
         Set(target,"X",1568u);Set(target,"Y",1080u);Set(target,"Hz",144u);
         Set(record,"Target",target);
@@ -293,6 +338,13 @@ internal static class GameListTests
                 Elements(view).OfType<ComboBox>().Any(c=>c.Name=="StretchResolution"),
                 "Should choose replacement resolution and confirm on one sheet");
             var apply=Elements(view).OfType<Button>().Single(b=>Object.Equals(b.Content,"切换拉伸"));
+            var save=Find<Button>(view,"SaveDisplayPreset");
+            Check(save.IsVisible && save.IsEnabled,"Should allow saving before applying or acknowledging scaling");
+            var link=Find<CheckBox>(view,"LinkStretch");
+            link.IsChecked=false;
+            Check(save.IsEnabled && next()==null && apply.IsEnabled && Object.Equals(apply.Content,"恢复显示") &&
+                !Find<ComboBox>(view,"StretchResolution").IsVisible,"Cannot prepare a native preset without restoring");
+            link.IsChecked=true;
             Check(game()=="china" && !apply.IsEnabled && Find<CheckBox>(view,"OnlyThisTime").IsChecked==true &&
                 Find<TextBlock>(view,"RateWarning").Text.Contains("降至 120 Hz"),"Manual scaling or lower-rate warning omitted");
             Find<CheckBox>(view,"SwitchScaleApproval").IsChecked=true;
@@ -300,7 +352,7 @@ internal static class GameListTests
             Find<ComboBox>(view,"StretchResolution").SelectedIndex=0;
             Check(Find<TextBlock>(view,"RateWarning").Visibility==Visibility.Collapsed,"Stale refresh warning");
             picker.SelectedIndex=3;
-            Check(game()==null && !apply.IsEnabled,"Custom selection must reset manual confirmation");
+            Check(game()==null && !apply.IsEnabled && !save.IsVisible,"Custom selection must reset manual confirmation");
             picker.SelectedIndex=0;
             Check(next()==null && apply.IsEnabled,"Return to original selection");
             Console.WriteLine("PASS single-confirmation scheme change, native restoration, scaling consent and refresh warning");
@@ -379,6 +431,7 @@ internal static class GameListTests
                 items.Add(Entry(null,null,false,false));
                 CheckChoices(ui,items);
                 CheckPresets(ui,items);
+                NativePreset(ui,items);
                 Scheme(ui,items);
                 RestoreScheme(ui,items);
                 Test(ui,items);

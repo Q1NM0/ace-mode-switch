@@ -92,7 +92,14 @@ namespace LocalAceSwitch
             private DisplayLaunch session;
             internal MonitorItem Monitor;
             internal MonitorItem[] Screens;
-            internal Button Confirm;
+            internal Button Confirm,SaveButton;
+            internal GamePreset? Proposal()
+            {
+                if(!DisplayOnly || !HasPreset || (Selected && Display==null)) return null;
+                string size=Selected ? Display.TargetMode.Resolution :
+                    Preferred(Monitor.Id) ?? ResolutionPicker.Remembered(Preferences,Monitor.Id) ?? ScreenMode.DefaultSize;
+                return new GamePreset(Game,Monitor.Id,size,Selected,Start);
+            }
             internal Action Render;
             internal string[] Previous;
             internal string Description;
@@ -233,7 +240,7 @@ namespace LocalAceSwitch
             var manual=new CheckBox { Name="SwitchScaleApproval",Content="已手动设置全屏缩放",Foreground=Ink,
                 Visibility=Visibility.Collapsed, Margin=new Thickness(0,5,0,5) };
             bool linked=choice.Previous.Length==2 && choice.Previous[0]!="switch";
-            var note=Line(choice.DisplayOnly ? "将临时禁用监视器。15 秒内未确认将回滚，重启前请恢复。" :
+            var note=Line(choice.DisplayOnly ? "应用拉伸将临时禁用监视器。15 秒内未确认将回滚，重启前请恢复。" :
                 "将禁用所选监视器，重启后可能黑屏。15 秒内未确认画面将回滚。"+
                 (linked?"将替代游戏自启拉伸，保留游戏自启。":""),Alert);
             var temporary=new CheckBox {Name="OnlyThisTime",Content="仅本次生效",Foreground=Ink,
@@ -258,18 +265,30 @@ namespace LocalAceSwitch
                 choice.Temporary=noGame || temporary.IsChecked==true;
                 if(noGame && temporary.IsChecked!=true) temporary.IsChecked=true;
                 bool conflict=choice.Selected && !choice.DisplayOnly && linked && choice.Temporary;
-                bool saveNative=choice.DisplayOnly && !choice.Selected && !choice.Temporary;
+                if(choice.SaveButton!=null)
+                {
+                    choice.SaveButton.Visibility=choice.Game==null ? Visibility.Collapsed : Visibility.Visible;
+                    choice.SaveButton.IsEnabled=choice.Proposal().HasValue;
+                    temporary.Visibility=choice.Selected && choice.Game!=null ? Visibility.Visible : Visibility.Collapsed;
+                    temporary.Content="应用时仅本次生效";
+                }
                 hint.Text=conflict ? "已设置登录时拉伸。请取消「仅本次生效」或先关闭原联动。" :
-                    choice.DisplayOnly ? (choice.Temporary ? (choice.Selected ? "不改常用方案。用完请恢复显示设置。" : "未启用拉伸，当前画面不变。") :
-                        "记住该游戏的显示选择，保留登录和自启设置。") :
+                    choice.DisplayOnly ? (choice.Temporary ? (choice.Selected ? "应用拉伸不覆盖常用方案，用完请恢复显示。" : "未启用拉伸，当前画面不变。") :
+                        "应用时也会记住该游戏的选择，保留自启设置。") :
                     choice.Temporary ? "不覆盖常用拉伸设置。游戏自启仍按上方选择保存。" : "";
+                if(choice.DisplayOnly && choice.Game!=null && !choice.Selected)
+                    hint.Text=choice.Monitor==null ? "请选择已连接的监视器，才能保存此游戏的原生显示方案。" :
+                        "仅保存方案会记住原生显示，当前画面和自启设置不变。";
                 hint.Visibility=hint.Text.Length==0 ? Visibility.Collapsed : Visibility.Visible;
                 hint.Foreground=conflict?Alert:Muted;
                 if(choice.Confirm!=null)
                 {
-                    choice.Confirm.IsEnabled=!conflict && (choice.Selected ? ready : !choice.DisplayOnly || saveNative);
+                    choice.Confirm.IsEnabled=!conflict && (choice.Selected ? ready : !choice.DisplayOnly);
                     if(choice.DisplayOnly)
-                        choice.Confirm.Content=choice.Selected ? "应用拉伸" : saveNative ? "记住原生显示" : "已是原生显示";
+                    {
+                        choice.Confirm.Visibility=choice.Selected || choice.Game==null ? Visibility.Visible : Visibility.Collapsed;
+                        choice.Confirm.Content=choice.Selected ? "应用拉伸" : "未开启拉伸";
+                    }
                 }
             };
             temporary.Checked+=delegate {validate();};
@@ -283,7 +302,8 @@ namespace LocalAceSwitch
                 manual.IsChecked=false;
                 manual.Visibility=status.Visibility=Visibility.Collapsed;
                 var m=choice.Monitor;
-                picker.Visibility=choice.Selected && (choice.Screens.Length>1 || m==null && choice.Screens.Length>0)
+                picker.Visibility=(choice.Selected || choice.DisplayOnly && choice.Game!=null) &&
+                    (choice.Screens.Length>1 || m==null && choice.Screens.Length>0)
                     ? Visibility.Visible:Visibility.Collapsed;
                 note.Visibility=choice.Selected?Visibility.Visible:Visibility.Collapsed;
                 screen.Visibility=choice.Selected || (linked && !choice.DisplayOnly)?Visibility.Visible:Visibility.Collapsed;
@@ -327,6 +347,17 @@ namespace LocalAceSwitch
             picker.SelectionChanged+=delegate {
                 if(syncing) return;
                 choice.Monitor=picker.SelectedItem==null ? null : (MonitorItem)((ComboBoxItem)picker.SelectedItem).Tag;
+                if(choice.Monitor!=null && choice.Game!=null)
+                {
+                    var stored=choice.Preferences.Presets.FirstOrDefault(p=>p.Matches(choice.Game,choice.Monitor.Id));
+                    if(stored.Game!=null)
+                    {
+                        syncing=true;
+                        try { toggle.IsChecked=stored.Stretch; }
+                        finally { syncing=false; }
+                    }
+                    choice.Sizes.Reset();
+                }
                 choice.Render();
             };
             var originalMonitor=choice.Monitor;

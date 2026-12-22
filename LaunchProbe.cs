@@ -8,7 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Threading;
 
 // Only the isolated test harness has an old version. No installer or tray is started.
-[assembly: AssemblyVersion("4.30.0.0")]
+[assembly: AssemblyVersion("4.31.0.0")]
 
 namespace LocalAceSwitch
 {
@@ -41,7 +41,7 @@ namespace LocalAceSwitch
                 }
                 var info = (ReleaseInfo)typeof(ModeWindow).GetField("available",
                     BindingFlags.Instance | BindingFlags.NonPublic).GetValue(ui);
-                if (!info.IsNewer(UpdateClient.Current) || info.Version != new Version(4,31,0))
+                if (!info.IsNewer(UpdateClient.Current) || info.Version != new Version(4,32,0))
                     throw new Exception("Invalid version");
                 Console.WriteLine("PASS launch check, earlier test version {0} to live {1}",UpdateClient.Current,info.Version);
                 bool ready = false;

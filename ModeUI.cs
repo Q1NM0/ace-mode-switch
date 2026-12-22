@@ -207,42 +207,61 @@ namespace LocalAceSwitch
         }
         private bool ToolsOpen { get { return Get<Border>("ToolRow").Visibility==Visibility.Visible; } }
         private int screenRead;
-        private async void RefreshScreenSummary(DisplayRecord record,string problem)
+        // Diagnostic output deliberately omits game names, device paths and driver text.
+        private string displayHealthSummary="显示状态　待核对";
+        private string DisplayHealthSummary { get { return displayHealthSummary; } }
+        private bool displayNeedsReview;
+        private Task screenCheck=Task.FromResult(false);
+        private void RefreshScreenSummary(DisplayRecord record,string problem)
+        {
+            screenCheck=ReadScreenSummary(record,problem);
+        }
+        private async Task ReadScreenSummary(DisplayRecord record,string problem)
         {
             // A restore may finish while the previous screen is being queried.
             int request=++screenRead;
             var screen=Get<TextBlock>("HomeResolution");
+            var rate=Get<TextBlock>("HomeRate");
             var stretch=Get<TextBlock>("HomeStretch");
+            var picker=Get<Button>("HomeScheme");
             bool targeted=record!=null && record.Monitor!=null && record.Link!=null;
-            stretch.Text=problem!=null || (record!=null && !targeted) ? "待核对" : targeted ? "检查中" : "原生显示";
-            stretch.Foreground=problem!=null ? Alert : Ink;
-            stretch.ToolTip=null;
-            ScreenMode.Status status=null;
+            bool invalid=problem!=null || (record!=null && !targeted);
+            stretch.Text=invalid ? "待核对" : "检查中";
+            stretch.Foreground=invalid ? Alert : Ink;
+            picker.ToolTip=invalid ? "无法核实上次拉伸记录，请查看原因。" : "正在核对屏幕和当前画面。";
+            displayNeedsReview=invalid;
+            displayHealthSummary="显示状态　"+stretch.Text;
             string scheme="游戏拉伸";
-            var current=await Task.Run(delegate {
-                if(targeted)
+            var status=await Task.Run(delegate {
+                if(!targeted)
                 {
-                    status=ScreenMode.InspectRetained(record.Monitor,record.Link,record.Original,record.Target,
-                        record.Persistent,record.Enable,record.Scale);
-                    if(status.Label=="已保留")
-                    {
-                        try { scheme=DisplaySchemeCaption(record); } catch(Exception) { }
-                    }
-                    return status.Current;
+                    var desktop=ScreenMode.InspectDesktop();
+                    return invalid ? new ScreenMode.Status(desktop.Current,"待核对","无法核实上次拉伸记录，请查看原因。") : desktop;
                 }
-                try { return ScreenMode.ReadDesktop(null,null); }
-                catch(Exception) { return new ScreenMode.Mode(); }
+                var retained=ScreenMode.InspectRetained(record.Monitor,record.Link,record.Original,record.Target,
+                    record.Persistent,record.Enable,record.Scale);
+                if(retained.Label=="已保留")
+                {
+                    try { scheme=DisplaySchemeCaption(record); } catch(Exception) { }
+                }
+                return retained;
             });
             if(closed || request!=screenRead) return;
+            var current=status.Current;
             screen.Text=current.X==0 || current.Y==0 ? "暂不可用" :
                 current.X+" × "+current.Y;
-            Get<TextBlock>("HomeRate").Text=current.Hz<2 ? "暂不可用" : current.Hz+" Hz";
+            rate.Text=current.Hz<2 ? "暂不可用" : current.Hz+" Hz";
             screen.ToolTip=targeted ? "拉伸屏幕的当前分辨率和刷新率" : "主屏当前分辨率和刷新率";
-            if(status==null) return;
-            bool warn=status.Label=="待核对" || status.Label=="待恢复";
-            stretch.Text=status.Label=="已保留" ? scheme : status.Label;
-            stretch.ToolTip=stretch.Text+"　·　"+status.Reason;
-            stretch.Foreground=warn ? Alert : Accent;
+            bool warn=status.Label=="待核对" || status.Label=="待恢复" || status.Label=="显示异常";
+            bool retainedStretch=status.Label=="已保留";
+            stretch.Text=retainedStretch ? scheme : status.Label;
+            picker.ToolTip=stretch.Text+"　·　"+status.Reason+"\n选择显示方案，不切换模式。";
+            displayNeedsReview=warn;
+            stretch.Foreground=warn ? Alert : retainedStretch ? ColorOf("#2475CC") :
+                status.Label=="非原生显示" ? Muted : Accent;
+            displayHealthSummary="显示状态　"+(retainedStretch ? "游戏拉伸中" : status.Label)+
+                (current.X==0 || current.Y==0 ? "" : "　"+screen.Text+(current.Hz<2 ? "" : " · "+rate.Text));
+            if(!targeted) return;
             var banner=Get<TextBlock>("RetainedSummary");
             banner.Text=status.Reason+"　·　原设置 "+record.Original;
             banner.Foreground=warn ? Alert : Muted;
@@ -892,14 +911,67 @@ namespace LocalAceSwitch
         private Window ChecksWindow()
         {
             var list = new StackPanel();
-            AddSupportCopy(list);
+            var page=new StackPanel();
+            Window view=null;
+            var actions=new WrapPanel { Margin=new Thickness(0,2,0,12) };
+            var again=Command("重新检测",delegate { view.DialogResult=true; });
+            actions.Children.Add(again);
             if (state == null)
             {
                 list.Children.Add(Line("未能完成检查",Alert,true));
                 Note(list,readError ?? "请稍后刷新状态。",false);
-                return Sheet("故障诊断","本次检查没有更改设置。",list,null);
+                list.Children.Add(actions);
+                AddSupportCopy(list);
+                view=Sheet("故障诊断","本次检查没有更改设置。",list,null);
+                return view;
             }
             var summaryBox = new StackPanel();
+            bool blocked=state.Components!=null && (state.Components.GameActive || state.Components.GameUncertain);
+            bool explain=diagnostic.Problems.Count>0;
+            bool needsReview=diagnostic.Warning || displayNeedsReview;
+            string headline=explain ? diagnostic.Problems[0] : displayNeedsReview ? "显示设置需要核对" :
+                blocked ? "切换显示方案前需要核对占用" : diagnostic.Heading;
+            summaryBox.Children.Add(Line(headline,needsReview ? Alert : Ink,true));
+            if(displayNeedsReview)
+                Note(summaryBox,savedDisplay!=null || displayProblem!=null ? "请在首页查看恢复提示，确认原显示器已连接。" :
+                    "请核对主屏连接、设备管理器中的监视器状态和 Windows 显示设置。",false);
+            if(explain || state.Waiting)
+                Note(summaryBox,diagnostic.Advice.FirstOrDefault() ?? "请展开技术详情核对，再重新检测。",false);
+            if(blocked)
+            {
+                bool unknown=state.Components.GameUncertain;
+                Note(summaryBox,unknown ? "暂时无法核实游戏状态。请退出游戏和启动器后重新检测。" :
+                    "游戏或启动器仍在运行。请先结束对局，再核对可退出的启动器。",false);
+                if(!unknown)
+                {
+                    var assist=Command("协助退出",delegate { view.Tag="assist"; view.DialogResult=true; });
+                    assist.Margin=new Thickness(10,0,0,0);
+                    actions.Children.Add(assist);
+                }
+            }
+            else if(!explain && !state.Waiting && !displayNeedsReview)
+                Note(summaryBox,state.Audit!=null ? "下次登录时会自动核对。" : "启动配置与"+state.SavedName+"一致。",false);
+            if(diagnostic.Problems.Count>1) Note(summaryBox,"另有 "+(diagnostic.Problems.Count-1)+" 项，请展开技术详情。",false);
+            page.Children.Add(new Border { Child=summaryBox,Padding=new Thickness(14,10,14,12),
+                CornerRadius=new CornerRadius(9), Margin=new Thickness(0,0,0,12),
+                Background=ColorOf(needsReview ? "#FEEDD6" : "#ECF9F6") });
+            page.Children.Add(Line(DisplayHealthSummary,Muted));
+            actions.Margin=new Thickness(0,12,0,14);
+            page.Children.Add(actions);
+            AddSupportCopy(page);
+            Button toggle=null;
+            toggle=Command("技术详情",delegate {
+                bool show=list.Visibility!=Visibility.Visible;
+                list.Visibility=show?Visibility.Visible:Visibility.Collapsed;
+                toggle.Content=show?"收起详情":"技术详情";
+            });
+            list.Visibility=Visibility.Collapsed;
+            list.Margin=new Thickness(0,12,0,0);
+            toggle.Tag=list;
+            toggle.HorizontalAlignment=HorizontalAlignment.Left;
+            page.Children.Add(toggle);
+            page.Children.Add(list);
+            summaryBox = new StackPanel();
             summaryBox.Children.Add(Line(diagnostic.Heading,diagnostic.Warning ? Alert : Accent,true));
             foreach (var problem in diagnostic.Problems) Note(summaryBox,"•  " + problem,true);
             if (diagnostic.Advice.Count > 0)
@@ -976,13 +1048,33 @@ namespace LocalAceSwitch
             string summary = "日常模式" + (state.Daily.Issues.Count == 0 ? "可用" :
                 Diagnostics.OnlyOccupied(state.Daily) ? "暂有占用" : "需检查") + "　·　ACE 模式" +
                 (state.Ace.Issues.Count == 0 ? "可用" : Diagnostics.OnlyOccupied(state.Ace) ? "暂有占用" : "需检查") + "　·　" + state.Checked.ToString("HH:mm:ss");
-            return Sheet("故障诊断", summary, list, null);
+            view=Sheet("故障诊断", summary, page, null);
+            return view;
         }
         private async Task Diagnose()
         {
             if (busy || closed) return;
-            await RefreshView();
-            if (!closed) ChecksWindow().ShowDialog();
+            while(!closed)
+            {
+                await RefreshView();
+                if(closed || busy) return;
+                if(!screenCheck.IsCompleted)
+                {
+                    SetBusy(true);
+                    try { await screenCheck; }
+                    finally { if(!closed) SetBusy(false); }
+                }
+                if(closed) return;
+                var view=ChecksWindow();
+                if(view.ShowDialog()!=true || closed) return;
+                if((string)view.Tag=="assist")
+                {
+                    SetBusy(true);
+                    try { await PrepareDisplayChange(Window); }
+                    catch(Exception) { if(!closed) MessageBox.Show(Window,"退出未完成，请手动退出后重新检测。","故障诊断"); }
+                    finally { if(!closed) SetBusy(false); }
+                }
+            }
         }
         private Window RecoveryWindow(Plan original)
         {

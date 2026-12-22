@@ -32,6 +32,38 @@ namespace LocalAceSwitch
             return picker;
         }
 
+        // A saved proposal is never an application request. The secondary button
+        // closes the sheet with a negative result, before any exit or recovery.
+        private Button PresetButton(Button cancel,DisplayPreferences preferences,DisplayRecord expected,
+            Func<GamePreset?> selection)
+        {
+            Button save=null;
+            save=Command("仅保存方案",delegate {
+                var preset=selection();
+                if(!preset.HasValue || !save.IsEnabled) return;
+                var sheet=System.Windows.Window.GetWindow(save);
+                try
+                {
+                    var record=DisplayRecord.Read();
+                    if(expected==null ? record!=null : !expected.Matches(record))
+                        throw new InvalidOperationException("显示恢复记录已变化，请重新选择。");
+                    UserData.Current.SavePreset(preferences,preset.Value,true);
+                    notice="已保存方案，当前画面和游戏自启不变。";
+                    SetMessage(notice,false);
+                    sheet.DialogResult=false;
+                }
+                catch(Exception error)
+                {
+                    MessageBox.Show(sheet,error.Message,"无法保存显示方案",MessageBoxButton.OK,MessageBoxImage.Warning);
+                }
+            });
+            save.Name="SaveDisplayPreset";
+            save.ToolTip="仅记住这款游戏在所选屏幕上的显示方案。不会切换画面或更改游戏自启。";
+            save.Margin=new Thickness(10,0,0,0);
+            ((StackPanel)cancel.Parent).Children.Add(save);
+            return save;
+        }
+
         // Only the original screen can be replaced in one step. The preview
         // never changes it. All capabilities are read again after restoration.
         private sealed class SchemeChange
@@ -98,20 +130,25 @@ namespace LocalAceSwitch
             picker.Items.Insert(0,new ComboBoxItem {Content="原生显示　"+record.Original.Caption});
             picker.SelectedIndex=0;
             rows.Children.Add(picker);
+            var link=new CheckBox {Name="LinkStretch", Content="开启游戏拉伸", IsChecked=true,
+                Foreground=Ink, Margin=new Thickness(0,10,0,4)};
+            rows.Children.Add(link);
+            Button save=null;
+            GamePreset? proposal=null;
             var sizes=new ResolutionPicker { Previous=change.Size };
             StyleDisplayPickers(sizes.Box);
             rows.Children.Add(sizes.Box);
             var warning=Line("",Alert);
             warning.Name="RateWarning";
             rows.Children.Add(warning);
-            var temporary=new CheckBox {Name="OnlyThisTime",Content="仅本次生效",IsChecked=true,Foreground=Ink,Margin=new Thickness(0,8,0,0)};
+            var temporary=new CheckBox {Name="OnlyThisTime",Content="应用时仅本次生效",IsChecked=true,Foreground=Ink,Margin=new Thickness(0,8,0,0)};
             var manual=new CheckBox {Name="SwitchScaleApproval",Content="已手动设置全屏缩放",Foreground=Ink,Margin=new Thickness(0,8,0,0)};
             rows.Children.Add(temporary);
             rows.Children.Add(manual);
             var hint=Line("",Muted);
             hint.Margin=new Thickness(0,10,0,0);
             rows.Children.Add(hint);
-            var note=Line("将临时禁用原监视器。15 秒内未确认将回滚到原生显示。重启前请恢复。",Alert);
+            var note=Line("切换拉伸将临时禁用监视器。15 秒内未确认将回滚，重启前请恢复。",Alert);
             rows.Children.Add(note);
             return Sheet("显示方案","上次方案　"+DisplaySchemeCaption(record)+"　·　"+record.Target,rows,"恢复显示",
                 delegate(Button ok) {
@@ -119,7 +156,10 @@ namespace LocalAceSwitch
                     Action render=delegate {
                         if(selecting) return;
                         var game=(picker.SelectedItem as ComboBoxItem).Tag as StartupOption;
-                        bool replace=picker.SelectedIndex>0;
+                        bool replace=picker.SelectedIndex>0 && (game==null || link.IsChecked==true);
+                        link.Visibility=save.Visibility=game!=null ? Visibility.Visible : Visibility.Collapsed;
+                        save.IsEnabled=game!=null && change.Error==null && !String.IsNullOrEmpty(record.Monitor);
+                        proposal=null;
                         ok.Content=replace ? "切换拉伸" : "恢复显示";
                         ok.IsEnabled=!replace;
                         change.Next=null;
@@ -128,14 +168,26 @@ namespace LocalAceSwitch
                         manual.Visibility=replace && !change.Automatic ? Visibility.Visible : Visibility.Collapsed;
                         warning.Visibility=Visibility.Collapsed;
                         hint.Text="恢复原监视器、分辨率、刷新率和工具改过的缩放。保留游戏配置。";
-                        if(!replace) return;
+                        if(!replace)
+                        {
+                            if(save.IsEnabled)
+                            {
+                                string size=change.Preferences.Presets.FirstOrDefault(p=>p.Matches(game.PresetId,record.Monitor)).Size;
+                                proposal=new GamePreset(game.PresetId,record.Monitor,size ?? change.Size,false,game.ManagedOn);
+                                hint.Text="仅保存方案会记住原生显示，当前拉伸保持不变。点「恢复显示」才会恢复画面。";
+                            }
+                            return;
+                        }
                         var item=sizes.Box.SelectedItem as ComboBoxItem;
                         if(item==null || change.Error!=null)
                         {
+                            save.IsEnabled=false;
                             hint.Text=change.Error ?? "请为原监视器选择可用分辨率，或先恢复显示。";
                             return;
                         }
                         change.Target=(ScreenMode.Mode)item.Tag;
+                        if(save.IsEnabled)
+                            proposal=new GamePreset(game.PresetId,record.Monitor,change.Target.Resolution,true,game.ManagedOn);
                         bool lower=change.Target.Hz<record.Original.Hz;
                         warning.Visibility=lower || change.Modes.Length==0 ? Visibility.Visible : Visibility.Collapsed;
                         warning.Text=lower ? "刷新率将从 "+record.Original.Hz+" Hz 降至 "+change.Target.Hz+" Hz。" :
@@ -145,7 +197,7 @@ namespace LocalAceSwitch
                             ManualApproved=!change.Automatic && manual.IsChecked==true,Preferences=change.Preferences,
                             Previous=change.Previous,Sizes=sizes };
                         ok.IsEnabled=change.Automatic || change.Next.ManualApproved;
-                        hint.Text="先恢复原屏幕，再核对并应用拉伸。"+(change.Next.Temporary?"不改常用方案。":"记住本游戏的显示选择。")+
+                        hint.Text=(game==null ? "" : "仅保存不改画面。")+"切换时先恢复原屏幕，再核对并应用。"+
                             (change.Automatic?"请核对 NVIDIA 缩放覆盖选项。":"请先手动核对显示器全屏缩放。");
                     };
                     Action choose=delegate {
@@ -158,8 +210,10 @@ namespace LocalAceSwitch
                             if(picker.SelectedIndex>0)
                             {
                                 var game=(picker.SelectedItem as ComboBoxItem).Tag as StartupOption;
-                                var saved=game==null ? null : change.Preferences.Presets
-                                    .FirstOrDefault(p=>p.Matches(game.PresetId,record.Monitor)).Size;
+                                var preset=game==null ? new GamePreset() : change.Preferences.Presets
+                                    .FirstOrDefault(p=>p.Matches(game.PresetId,record.Monitor));
+                                link.IsChecked=preset.Game==null || preset.Stretch;
+                                var saved=preset.Size;
                                 string favourite=saved ?? ResolutionPicker.Remembered(change.Preferences,record.Monitor);
                                 string wanted=favourite ?? change.Size;
                                 var modes=change.Modes;
@@ -188,13 +242,13 @@ namespace LocalAceSwitch
                     };
                     picker.SelectionChanged+=delegate { choose(); };
                     sizes.Changed=render;
-                    foreach(var flag in new[]{temporary,manual})
+                    foreach(var flag in new[]{temporary,manual,link})
                     {
                         flag.Checked+=delegate { render(); };
                         flag.Unchecked+=delegate { render(); };
                     }
                     choose();
-                });
+                },cancel=>save=PresetButton(cancel,change.Preferences,record,()=>proposal));
         }
 
         private static void RequireIdleForScheme()
@@ -230,8 +284,9 @@ namespace LocalAceSwitch
             };
             picker.SelectionChanged+=delegate { select(); };
             select();
-            return Sheet("显示方案","仅调整画面。不会切换模式、启动游戏或重启电脑。",rows,"应用拉伸",
-                delegate(Button ok) {ok.Name="ApplyScheme"; choice.Bind(ok);});
+            return Sheet("显示方案","仅保存方案不改变画面。应用拉伸也不会切换模式或启动游戏。",rows,"应用拉伸",
+                delegate(Button ok) {ok.Name="ApplyScheme"; choice.Bind(ok);},
+                cancel=>choice.SaveButton=PresetButton(cancel,choice.Preferences,null,choice.Proposal));
         }
 
         private async Task ChooseDisplayScheme()
@@ -257,6 +312,7 @@ namespace LocalAceSwitch
                     replacement=await Task.Run(()=>SchemeChange.Preview(record));
                     if(closed || RestoreSchemeWindow(record,games,replacement).ShowDialog()!=true) return;
                     choice=replacement.Next;
+                    if(choice!=null && !await PrepareDisplayChange(Window)) return;
                     applying=true;
                     await Task.Run(delegate {
                         if(choice!=null) RequireIdleForScheme();
@@ -284,6 +340,7 @@ namespace LocalAceSwitch
                     }
                     return;
                 }
+                if(replacement==null && !await PrepareDisplayChange(Window)) return;
                 SetMessage("正在核对显示方案…",false);
                 Exception failure=null;
                 try

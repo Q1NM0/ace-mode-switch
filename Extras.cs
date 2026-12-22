@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private Forms.NotifyIcon tray;
         private Forms.ContextMenuStrip menu;
         private System.Drawing.Icon icon;
-        private const string ProductId = "{96F1841F-146D-4154-A717-8BBB8C4AC30B}";
+        private const string ProductId = "{41000FAC-0D28-4C1D-A4FE-50F30D25A1BB}";
         private Forms.ToolStripItem trayUpdates;
         private bool trayLaunch;
         private TrayTone iconTone;
@@ -275,7 +275,11 @@ namespace LocalAceSwitch
                     start.IsChecked=first ? active.ManagedOn : preset.Game!=null ? preset.Start : active.ManagedOn;
                     chooseStartup();
                 }
-                if(!first) stretch.SelectPreset(preset);
+                // Recall this screen's saved display choice independently of the
+                // current login setting. Never substitute another monitor.
+                if(!first || (preset.Game!=null && stretch.Screens.Any(m=>
+                    String.Equals(m.Id,preset.Monitor,StringComparison.OrdinalIgnoreCase))))
+                    stretch.SelectPreset(preset);
             };
             chooseGame(true);
             picker.SelectionChanged+=delegate { chooseGame(false); };
@@ -709,7 +713,7 @@ namespace LocalAceSwitch
 
         private void AddSupportCopy(StackPanel list)
         {
-            string report=Diagnostics.SupportReport(state,savedDisplay!=null,displayProblem!=null);
+            string report=Diagnostics.SupportReport(state,savedDisplay!=null,displayProblem!=null)+"\r\n"+DisplayHealthSummary;
             var row=new DockPanel { Margin=new Thickness(0,0,0,12) };
             var status=Line("仅复制状态与原因，排除路径和账户信息。",Muted);
             var copyReport=Command("复制脱敏报告",delegate {
@@ -733,7 +737,7 @@ namespace LocalAceSwitch
             var items = new StackPanel();
             var has = state.HasBackup;
             var action = "";
-            var panel = Sheet("设置与卸载","ACE 模式切换 4.31　·　升级时可分别选择程序和数据的位置。",items,null);
+            var panel = Sheet("设置与卸载","ACE 模式切换 4.32　·　升级时可分别选择程序和数据的位置。",items,null);
             var minimal=new CheckBox { Name="MinimalStartup", Content="极简启动",
                 IsChecked=state.MinimalStartup, IsEnabled=InstallLocation.IsInstalled,
                 Foreground=Ink, FontWeight=FontWeights.SemiBold, FontSize=16 };

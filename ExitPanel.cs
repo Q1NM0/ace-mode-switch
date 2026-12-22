@@ -80,6 +80,107 @@ namespace LocalAceSwitch
             return dialog;
         }
 
+        private Window DisplayExitReview(ComponentReport report,List<ExitTarget> items,List<ExitTarget> approved)
+        {
+            var body=new StackPanel();
+            bool game=items.Any(t=>t.Game);
+            bool ready=ExitAssist.DisplayState(report,items)==ExitResult.Waiting;
+            string reason=report.GameUncertain ? "暂时无法核实游戏和启动器的状态。" :
+                game ? "游戏仍在运行。请先结束对局并自行退出游戏。" :
+                ready ? "请勾选需要正常退出的启动器。不会强制结束进程。" :
+                "有进程无法确认为启动器。请退出游戏和启动器后重新检测。";
+            Window dialog=null;
+            var choices=new List<CheckBox>();
+            foreach(var item in items)
+            {
+                if(!ready)
+                {
+                    Note(body,(item.Game?"游戏　":"启动器　")+item.Name,false);
+                    continue;
+                }
+                var box=new CheckBox { Content=Line(item.Name+"　·　"+(item.Tray?"托盘启动器":"启动器"),Ink,true),
+                    IsChecked=false,ToolTip=item.Path,VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,4,0,8) };
+                choices.Add(box);
+                body.Children.Add(box);
+            }
+            if(ready) Note(body,"请确认没有对局或下载任务。弹出退出确认时请自行处理，最多等待 30 秒。",false);
+            var retry=Command("重新检测",delegate { dialog.Tag="retry"; dialog.DialogResult=true; });
+            retry.Margin=new Thickness(0,12,0,0);
+            body.Children.Add(retry);
+            dialog=Sheet(ready?"启动器仍在运行":"需要先核对游戏占用",reason,body,ready?"协助退出":null,
+                delegate(Button ok) {
+                    ok.IsEnabled=false;
+                    RoutedEventHandler update=delegate { ok.IsEnabled=choices.Any(b=>b.IsChecked==true); };
+                    foreach(var box in choices) { box.Checked+=update; box.Unchecked+=update; }
+                });
+            dialog.Closed+=delegate {
+                if(dialog.DialogResult!=true || (string)dialog.Tag=="retry") return;
+                for(int i=0;i<choices.Count;i++) if(choices[i].IsChecked==true) approved.Add(items[i]);
+            };
+            return dialog;
+        }
+
+        private async Task<ExitResult> WaitForDisplayExit(Window owner,List<ExitTarget> choices,List<ExitTarget> approved)
+        {
+            var body=new StackPanel();
+            var status=Line("正在复查所选启动器…",Muted);
+            body.Children.Add(status);
+            var wait=Sheet("正在协助退出","不会强制关闭游戏。可随时停止等待。",body,null,
+                closeButton:button=>button.Content="停止等待");
+            wait.Owner=owner;
+            using(var stop=new CancellationTokenSource())
+            {
+                var progress=new Progress<string>(s=>{ if(wait.IsVisible) status.Text=s; });
+                Task<ExitResult> worker=null;
+                wait.Closed+=delegate { if(wait.DialogResult!=true) stop.Cancel(); };
+                wait.Loaded+=delegate {
+                    if(worker!=null || !wait.IsVisible) return;
+                    worker=Task.Run(()=>ExitAssist.RunDisplay(choices,approved,stop.Token,ComponentReport.Inspect,
+                        (target,token)=>ExitWindows.Request(target,token),s=>((IProgress<string>)progress).Report(s),
+                        ExitWindows.StillOpen));
+                    worker.ContinueWith(done=>wait.Dispatcher.BeginInvoke(new Action(delegate {
+                        if(wait.IsVisible) wait.DialogResult=true;
+                    })),TaskScheduler.Default);
+                };
+                bool completed=wait.ShowDialog()==true;
+                if(worker==null) return ExitResult.Cancelled;
+                var result=await worker;
+                return completed ? result : ExitResult.Cancelled;
+            }
+        }
+
+        // This workflow has no access to mode selection, game start or restart.
+        private async Task<bool> PrepareDisplayChange(Window owner)
+        {
+            while(!closed)
+            {
+                var report=await Task.Run(()=>ComponentReport.Inspect());
+                if(closed || !owner.IsVisible) return false;
+                if(ExitAssist.State(Mode.Ace,report)==ExitResult.Ready) return true;
+                var items=report.GameUncertain ? new List<ExitTarget>() :
+                    await Task.Run(()=>ExitWindows.Find(true,false,report.ActiveGamePaths)
+                        .Where(t=>!t.Shared && report.CountAt(t.Path)>0).ToList());
+                if(closed || !owner.IsVisible) return false;
+                var approved=new List<ExitTarget>();
+                var review=DisplayExitReview(report,items,approved);
+                review.Owner=owner;
+                if(review.ShowDialog()!=true || closed) return false;
+                if((string)review.Tag=="retry") continue;
+                if(approved.Count==0) return false;
+                var result=await WaitForDisplayExit(owner,items,approved);
+                if(closed || result==ExitResult.Cancelled) return false;
+                if(result!=ExitResult.Ready)
+                {
+                    MessageBox.Show(owner,result==ExitResult.TimedOut ?
+                        "仍有启动器未退出。请在托盘菜单中退出后重试。" :
+                        "游戏占用已变化或无法确认，请手动核对后重试。","协助退出",MessageBoxButton.OK,MessageBoxImage.Information);
+                    return false;
+                }
+                return !closed && owner.IsVisible;
+            }
+            return false;
+        }
+
         private async Task<bool> PrepareSwitch(Mode target)
         {
             SetBusy(true);

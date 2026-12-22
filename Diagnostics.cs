@@ -52,7 +52,10 @@ namespace LocalAceSwitch
                 if(!s.Helper) lines.Add("登录助手缺失或不可读");
                 if(s.AccessDenied || s.UnreadableFiles.Count!=0) lines.Add("配置或文件读取受限");
                 if(s.Duplicates!=null && s.Duplicates.Warning) lines.Add("安装记录需复核");
+                lines.Add("极简启动　"+(s.MinimalStartup ? "已开启" : "未开启"));
                 var c=s.Components;
+                lines.Add("游戏占用　"+(c==null || c.GameUncertain ? "无法核实" : !c.GameActive ? "未检测到" :
+                    "游戏相关进程 "+c.GameProcesses+"，其中已识别启动器进程 "+c.TrayClientProcesses));
                 if(c==null) lines.Add("组件状态不可用");
                 else
                 {

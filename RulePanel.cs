@@ -127,6 +127,7 @@ namespace LocalAceSwitch
                 Visibility=newer ? Visibility.Visible : Visibility.Collapsed,
                 VerticalContentAlignment=VerticalAlignment.Center,Margin=new Thickness(0,8,0,0) };
             Note(body,"将导入组件识别、启动器和专用启动器规则。本机已有的较新版本会保留。",false);
+            if(release!=null) Note(body,"确认导入后会尝试保留一份已验证的完整包，供下次离线导出。",false);
             body.Children.Add(upgrade);
             if(newer)
             {
@@ -147,7 +148,7 @@ namespace LocalAceSwitch
             return dialog;
         }
 
-        private Button ShareImport(Window panel,Func<bool> packageBusy)
+        private Button ShareImport(Window panel,Func<bool> packageBusy,Action<bool> cacheNotice)
         {
             var button=Command("导入离线包",delegate {});
             button.Name="ImportShare";
@@ -194,7 +195,13 @@ namespace LocalAceSwitch
                         RuleResult((RuleChannel)i,note,result==RuleBundle.Result.Failed);
                     }
                     if(results[(int)RuleChannel.Discovery]==RuleBundle.Result.Imported) RefreshAfterRules();
-                    if(!upgrade || ended || busy || applying || token.IsCancellationRequested) return;
+                    if(bundle.Setup!=null && Array.IndexOf(results,RuleBundle.Result.Failed)<0 && !ended &&
+                        !token.IsCancellationRequested)
+                    {
+                        bool saved=await Task.Run(()=>RememberPackage(bundle,token));
+                        if(!ended && !closed && !upgrade) cacheNotice(saved);
+                    }
+                    if(!upgrade || ended || closed || busy || applying || token.IsCancellationRequested) return;
                     if(Array.IndexOf(results,RuleBundle.Result.Failed)>=0)
                     {
                         MessageBox.Show(panel,"部分规则未能保存，未启动升级。请核对下方结果并重试。","离线升级",

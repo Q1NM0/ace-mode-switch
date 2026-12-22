@@ -70,6 +70,7 @@ namespace LocalAceSwitch
         {
             internal string Name,Path;
             internal int Left,Top;
+            internal Func<Mode> Preferred;
         }
         internal sealed class Trial
         {
@@ -78,6 +79,7 @@ namespace LocalAceSwitch
         internal abstract class Backend
         {
             internal abstract string[] Links(string id);
+            internal virtual string[] DesktopLinks(MonitorItem item) { return Links(item.Id); }
             internal abstract Route[] Active();
             internal abstract Mode Current(string name);
             internal abstract Mode Stored(string name);
@@ -135,6 +137,62 @@ namespace LocalAceSwitch
             internal Status(Mode current,string label,string reason)
             {
                 Current=current; Label=label; Reason=reason;
+            }
+        }
+        internal static Status InspectDesktop()
+        {
+            return InspectDesktopOn(new Windows(),MonitorDevice.List);
+        }
+        private static Route Primary(Backend api)
+        {
+            var paths=api.Active();
+            var origin=paths.Single(x=>x.Left==0 && x.Top==0);
+            if(String.IsNullOrWhiteSpace(origin.Path) ||
+                !Regex.IsMatch(origin.Name??"",@"\A\\\\\.\\DISPLAY[0-9]+\z",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant) ||
+                paths.Count(x=>Same.Equals(x.Name,origin.Name) || Same.Equals(x.Path,origin.Path))!=1)
+                throw new InvalidOperationException();
+            return origin;
+        }
+        // With no recovery record, verify the *active primary* against its exact
+        // monitor interface and the preferred pixel size reported by Windows.
+        // Do not infer native size from the largest supported mode or saved Hz.
+        internal static Status InspectDesktopOn(Backend api,Func<MonitorItem[]> list)
+        {
+            lock(Gate)
+            {
+                Mode current=new Mode();
+                try
+                {
+                    var route=Primary(api);
+                    current=api.Current(route.Name);
+                    var item=list().Single(m=>api.DesktopLinks(m).Contains(route.Path,Same));
+                    if(item.Problem<0)
+                        return new Status(current,"待核对","无法读取主屏设备状态，请刷新后重试。");
+                    var preferred=item.Problem==0 ? route.Preferred() : new Mode();
+                    var after=Primary(api);
+                    if(!Same.Equals(after.Path,route.Path) || !Same.Equals(after.Name,route.Name) ||
+                        !current.Matches(api.Current(after.Name)) ||
+                        !list().Any(m=>Same.Equals(m.Id,item.Id) && m.Problem==item.Problem))
+                        return new Status(new Mode(),"待核对","屏幕连接或显示设置已变化，请刷新。");
+                    if(item.Problem!=0)
+                        return new Status(current,"显示异常",item.Problem==22 ?
+                            "主屏监视器已禁用，请核对设备管理器中的监视器状态。" :
+                            "主屏设备报告问题，请在设备管理器中核对监视器。");
+                    if(current.X==0 || current.Y==0 || preferred.X==0 || preferred.Y==0 || current.Orientation>3)
+                        return new Status(current,"待核对","无法核实主屏首选分辨率，请查看 Windows 显示设置。");
+                    bool portrait=current.Orientation==1 || current.Orientation==3;
+                    uint width=portrait ? preferred.Y : preferred.X, height=portrait ? preferred.X : preferred.Y;
+                    return current.X==width && current.Y==height
+                        ? new Status(current,"原生显示","主屏监视器已启用，当前分辨率与 Windows 首选分辨率一致。")
+                        : new Status(current,"非原生显示","主屏首选分辨率为 "+width+" × "+height+"，当前设置没有本工具的恢复记录。");
+                }
+                catch(Exception)
+                {
+                    // Keep the desktop readout when target identity is ambiguous,
+                    // but never label that surface as native or a retained stretch.
+                    try { current=api.Current(null); } catch(Exception) { current=new Mode(); }
+                    return new Status(current,"待核对","无法核实主屏及首选分辨率，请检查屏幕连接或复制模式后刷新。");
+                }
             }
         }
         internal static Status InspectRetained(string id,string path,Mode before,Mode after,bool save,bool enable,int scale)
@@ -618,11 +676,18 @@ namespace LocalAceSwitch
             private static readonly Guid MonitorInterface=new Guid("e6f07b5f-ee97-4a90-b076-33f57bf4eaa7");
             [DllImport("cfgmgr32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]
             private static extern uint CM_Get_Device_Interface_ListW(ref Guid cls,string id,[Out] char[] data,uint size,uint flags);
-            internal override string[] Links(string id)
+            internal override string[] Links(string id) { return Interfaces(id,0); }
+            internal override string[] DesktopLinks(MonitorItem item)
+            {
+                // CM_GET_DEVICE_INTERFACE_LIST_ALL_DEVICES includes a disabled
+                // interface. Only used for a read-only check on a present node.
+                return Interfaces(item.Id,item.Problem==0 ? 0u : 1u);
+            }
+            private static string[] Interfaces(string id,uint flags)
             {
                 var cls=MonitorInterface;
                 var data=new char[4096];
-                if(CM_Get_Device_Interface_ListW(ref cls,id,data,(uint)data.Length,0)!=0)
+                if(CM_Get_Device_Interface_ListW(ref cls,id,data,(uint)data.Length,flags)!=0)
                     throw new InvalidOperationException("无法读取监视器的设备接口。");
                 return new string(data).Split(new[]{'\0'},StringSplitOptions.RemoveEmptyEntries);
             }
@@ -670,6 +735,24 @@ namespace LocalAceSwitch
             private static extern int DisplayConfigGetDeviceInfo(ref SourceName source);
             [DllImport("user32.dll",ExactSpelling=true)]
             private static extern int DisplayConfigGetDeviceInfo(ref TargetName target);
+            // DISPLAYCONFIG_TARGET_PREFERRED_MODE on x64. Leave the full
+            // 48-byte signal descriptor at offset 32 for the system to fill.
+            [StructLayout(LayoutKind.Explicit,Size=80)]
+            private struct PreferredMode
+            {
+                [FieldOffset(0)] internal uint Type;
+                [FieldOffset(4)] internal uint Size;
+                [FieldOffset(8)] internal Endpoint Target;
+                [FieldOffset(20)] internal uint Width;
+                [FieldOffset(24)] internal uint Height;
+            }
+            [DllImport("user32.dll",ExactSpelling=true)]
+            private static extern int DisplayConfigGetDeviceInfo(ref PreferredMode query);
+            private static Mode Preferred(Endpoint endpoint)
+            {
+                var query=new PreferredMode { Type=3,Size=(uint)Marshal.SizeOf(typeof(PreferredMode)),Target=endpoint };
+                return DisplayConfigGetDeviceInfo(ref query)==0 ? new Mode { X=query.Width,Y=query.Height } : new Mode();
+            }
             internal override Route[] Active()
             {
                 const uint ActiveOnly=2;
@@ -690,7 +773,7 @@ namespace LocalAceSwitch
                         DisplayConfigGetDeviceInfo(ref source)!=0 ||
                         DisplayConfigGetDeviceInfo(ref target)!=0 || String.IsNullOrEmpty(source.Name))
                         throw new InvalidOperationException("无法核实全部活动屏幕的显示路径。");
-                    routes[i]=new Route { Name=source.Name,Path=target.Path,
+                    routes[i]=new Route { Name=source.Name,Path=target.Path,Preferred=()=>Preferred(p.Target),
                         Left=modes[p.SourceIndex].Left, Top=modes[p.SourceIndex].Top };
                 }
                 return routes;

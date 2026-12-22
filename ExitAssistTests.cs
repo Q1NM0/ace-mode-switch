@@ -48,7 +48,31 @@ namespace LocalAceSwitch
             Check(ExitAssist.State(Mode.Ace,unknown) == ExitResult.Uncertain, "unverified game");
             var launcher = new ExitTarget { Pid=2 };
             var game = new ExitTarget { Pid=1, Game=true };
+            var visible=new ExitTarget { Pid=3,Path=@"D:\Sample\Launcher.exe" };
+            Check(ExitAssist.DisplayState(playing,new[]{visible})==ExitResult.Waiting,"verified launcher");
+            Check(ExitAssist.DisplayState(playing,new[]{game,visible})==ExitResult.Uncertain,"never offer display exit during gameplay");
+            Check(ExitAssist.DisplayState(playing,new[]{launcher})==ExitResult.Uncertain,"unmatched process cannot be closed");
+            Check(ExitAssist.DisplayState(unknown,new[]{visible})==ExitResult.Uncertain &&
+                ExitAssist.DisplayState(tray,new ExitTarget[0])==ExitResult.Ready,"unknown vs safe tray");
+            Console.WriteLine("PASS display-only launcher review, unverified paths and game protection");
             int scans=0, calls=0;
+            var shown=new[]{visible};
+            Check(ExitAssist.RunDisplay(shown,shown,CancellationToken.None,()=>++scans<3?playing:tray,
+                (item,token)=>{calls++; return item==visible;},s=>{},t=>false,1)==ExitResult.Ready &&
+                calls==1 && scans==3,"one verified display request followed by an idle check");
+            scans=0;
+            Check(ExitAssist.RunDisplay(shown,shown,CancellationToken.None,()=>++scans==1?playing:unknown,
+                (item,token)=>{throw new Exception("stale review");},s=>{},t=>false,1)==ExitResult.Uncertain,
+                "unknown inventory must stop before sending");
+            Check(ExitAssist.RunDisplay(shown,new[]{game},CancellationToken.None,()=>playing,
+                (item,token)=>{throw new Exception();},s=>{},t=>false,1)==ExitResult.Uncertain,"unexpected game target");
+            using(var revoked=new CancellationTokenSource())
+            {
+                revoked.Cancel();
+                Check(ExitAssist.RunDisplay(shown,shown,revoked.Token,()=>{throw new Exception();},
+                    (item,token)=>{throw new Exception();},s=>{},t=>false,1)==ExitResult.Cancelled,"cancel display exit");
+            }
+            scans=calls=0;
             var status=ExitAssist.Run(Mode.Daily,new[]{launcher,game,launcher},CancellationToken.None,
                 () => ++scans < 3 ? playing : tray, item => { ++calls; return item.Pid == calls; },
                 msg => {Check(!msg.Contains("未接受"),"game before launcher");},3000,1);

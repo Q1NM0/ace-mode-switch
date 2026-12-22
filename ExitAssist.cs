@@ -20,6 +20,39 @@ namespace LocalAceSwitch
             return ExitResult.Ready;
         }
 
+        internal static ExitResult DisplayState(ComponentReport report,IEnumerable<ExitTarget> targets)
+        {
+            var state=State(Mode.Ace,report);
+            if(state!=ExitResult.Waiting) return state;
+            // An active match cannot be distinguished from a game menu. Leave both alone.
+            var clients=targets.ToList();
+            if(clients.Count==0 || clients.Any(t=>t.Game || t.Shared || t.Pid<=0 || String.IsNullOrEmpty(t.Path)))
+                return ExitResult.Uncertain;
+            int known=clients.Select(t=>t.Path).Distinct(StringComparer.OrdinalIgnoreCase).Sum(p=>report.CountAt(p));
+            return known>0 && known==report.GameProcesses ? ExitResult.Waiting : ExitResult.Uncertain;
+        }
+
+        internal static ExitResult RunDisplay(IList<ExitTarget> choices,IList<ExitTarget> approved,
+            CancellationToken stop,Func<ComponentReport> inspect,Func<ExitTarget,CancellationToken,bool> request,
+            Action<string> progress,Func<ExitTarget,bool> platformOpen,int intervalMs=1800)
+        {
+            if(approved.Count==0 || approved.Any(t=>!choices.Contains(t) || t.Game || t.Shared))
+                return ExitResult.Uncertain;
+            using(var requests=CancellationTokenSource.CreateLinkedTokenSource(stop))
+            {
+                requests.CancelAfter(30000);
+                return Run(Mode.Ace,approved,stop,delegate {
+                    var now=inspect();
+                    return DisplayState(now,choices)==ExitResult.Uncertain ? null : now;
+                },target=>{
+                    if(requests.IsCancellationRequested) return false;
+                    var live=inspect();
+                    return DisplayState(live,choices)==ExitResult.Waiting && live.CountAt(target.Path)>0 &&
+                        request(target,requests.Token);
+                },progress,30000,intervalMs,platformOpen);
+            }
+        }
+
         internal static bool Available(Mode target, Plan plan, ComponentReport report)
         {
             return plan != null && plan.Edits.Count != 0 && Diagnostics.OnlyOccupied(plan) &&

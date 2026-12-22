@@ -264,6 +264,7 @@ namespace LocalAceSwitch
                         dismiss=login;
                         return;
                     }
+                    if(!login && !await PrepareDisplayChange(dialog)) return;
                     if(login)
                     {
                         if(!String.Equals(device.Id,signIn.Device,StringComparison.OrdinalIgnoreCase))
@@ -286,6 +287,7 @@ namespace LocalAceSwitch
                     bool manualScale=approval.IsChecked==true;
                     report("正在应用 "+display.Description+"…",false);
                     await Task.Run(delegate {
+                        if(!login) RequireIdleForScheme();
                         display.Preflight(false,scalingPlan);
                         scalingPlan.VerifyBeforeApply(manualScale);
                         session.Begin(device.Id,delegate {

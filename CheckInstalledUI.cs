@@ -263,6 +263,25 @@ internal static class CheckInstalledUI
             Put(item,"Pid",game ? 100 : 101);
             options.Add(item);
         }
+        var review=type.GetMethod("DisplayExitReview",Private);
+        PreviewWindow((Window)review.Invoke(ui,new object[]{report,options,selected}),prefix+"-display-game",dialog=>{
+            Require(FindCommand<Button>(dialog,"协助退出")==null && FindCommand<Button>(dialog,"重新检测")!=null &&
+                ShowsText(dialog,"结束对局"),"Do not offer to close an active match");
+        });
+        var clients=(IList)Activator.CreateInstance(listType);
+        clients.Add(options[1]);
+        Put(report,"activePaths",new System.Collections.Generic.Dictionary<string,int>{{(string)Field(options[1],"Path"),2}});
+        PreviewWindow((Window)review.Invoke(ui,new object[]{report,clients,selected}),prefix+"-display-assist",dialog=>{
+            var confirmExit=FindCommand<Button>(dialog,"协助退出");
+            var body=(StackPanel)((ScrollViewer)((DockPanel)dialog.Content).Children[2]).Content;
+            var box=body.Children.OfType<CheckBox>().Single();
+            Require(confirmExit!=null && !confirmExit.IsEnabled && box.IsChecked==false &&
+                FindCommand<Button>(dialog,"重新检测")!=null,"Display exit needs explicit selection");
+            box.IsChecked=true;
+            Require(confirmExit.IsEnabled && selected.Count==0,"Selection alone must not make a request");
+        });
+        Put(report,"activePaths",null);
+        Require(selected.Count==0,"A cancelled review must not grant any consent");
         foreach(bool confirm in new[]{false,true})
         {
             var dialog=(Window)type.GetMethod("ExitReview",Private).Invoke(ui,new object[]{options,selected});
@@ -523,7 +542,8 @@ internal static class CheckInstalledUI
             present.Invoke(ui,new object[]{null,"Unavailable"});
             Require((string)undo.Content=="查看原因" && stretch.Text=="待核对","Unreadable record");
             present.Invoke(ui,new object[]{null,null});
-            Require(!banner.IsVisible && stretch.Text=="原生显示","Empty recovery action visible");
+            Until(()=>stretch.Text!="检查中");
+            Require(!banner.IsVisible && new[]{"原生显示","非原生显示","显示异常","待核对"}.Contains(stretch.Text),"Empty recovery action visible");
         }
         finally { type.GetMethod("RefreshDisplayRecord",Private).Invoke(ui,null); }
         Console.WriteLine("PASS one-click recovery banner, details, invalid and cleared state (no display writes)");
@@ -705,6 +725,7 @@ internal static class CheckInstalledUI
         render(true,true,false,false);
         PreviewWindow((Window)type.GetMethod("ChecksWindow",Private).Invoke(ui,null),prefix+"-mixed-checks",delegate(Window dialog)
         {
+                OpenTechnical(dialog);
             foreach (string name in inactive)
                 Require(ShowsText(dialog,name,muted),"An inactive item lost its gray detail line");
             Require(ShowsText(dialog,"测试残留项",muted),"A residual item lost its gray detail line");
@@ -775,6 +796,7 @@ internal static class CheckInstalledUI
             "A saved configuration mismatch must be actionable on the home screen");
         Capture(main,prefix+"-drift",1);
         PreviewWindow((Window)type.GetMethod("ChecksWindow",Private).Invoke(ui,null),prefix+"-drift-details",delegate(Window panel) {
+            OpenTechnical(panel);
             Require(ShowsText(panel,"当前设置") && ShowsText(panel,"ACE 预启动驱动") &&
                 ShowsText(panel,"随系统启动") && ShowsText(panel,"禁用"),"Incorrect comparison of the current and last mode");
         });
@@ -803,6 +825,17 @@ internal static class CheckInstalledUI
             if (found != null) return found;
         }
         return null;
+    }
+    private static void OpenTechnical(Window dialog)
+    {
+        var show=FindCommand<Button>(dialog,"技术详情");
+        Require(show!=null && show.IsVisible && FindCommand<Button>(dialog,"重新检测")!=null,
+            "Expected a collapsed technical section and a direct recheck");
+        var panel=show.Tag as FrameworkElement;
+        Require(panel!=null && !panel.IsVisible,"Technical information expanded by default");
+        show.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        dialog.UpdateLayout();
+        Require(panel.IsVisible && FindCommand<Button>(dialog,"收起详情")!=null,"Cannot open technical details");
     }
     private static void CheckTemporaryTray(object ui,Window main,string prefix)
     {
@@ -964,6 +997,7 @@ internal static class CheckInstalledUI
                 var safe=FindCommand<Button>(dialog,"复制脱敏报告");
                 Require(safe!=null && safe.IsVisible && safe.IsEnabled &&
                     !String.IsNullOrWhiteSpace(safe.ToolTip as string),"Missing redacted diagnostic report");
+                OpenTechnical(dialog);
                 Require(ShowsText(dialog,"配置读取权限") && ShowsText(dialog,"故障诊断"),"Missing diagnostic section");
                 Require(!String.IsNullOrWhiteSpace(detail) && ShowsText(dialog,detail) && ShowsText(dialog,summaryText),
                     "Environment details incomplete");
@@ -975,6 +1009,7 @@ internal static class CheckInstalledUI
             Require(((TextBlock)window.FindName("Discovery")).IsVisible,"Discovery flag not visible");
             PreviewWindow((Window)type.GetMethod("ChecksWindow",Private).Invoke(ui,null),prefix+"-discovery",delegate(Window dialog)
             {
+                OpenTechnical(dialog);
                 Require(ShowsText(dialog,"测试候选组件") && ShowsText(dialog,"疑似新组件"),"Missing discovery detail");
             });
             Put(components,"Discovery",detected);

@@ -17,7 +17,7 @@ namespace LocalAceSwitch
         private readonly RuleDocument[] items=new RuleDocument[Names.Length];
         private RuleBundle() {}
         internal ReleaseInfo Setup { get; private set; }
-        private byte[] installer;
+        private byte[] installer,latestBytes,setupBytes;
 
         internal byte[] InstallerFor(Version current)
         {
@@ -53,9 +53,15 @@ namespace LocalAceSwitch
             if (!String.Equals(Path.GetExtension(path),".zip",StringComparison.OrdinalIgnoreCase) ||
                 (File.GetAttributes(path)&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
                 throw new InvalidDataException("请选择完整的 ZIP 分享包。");
+            return Read(new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read),key,token);
+        }
+
+        internal static RuleBundle Read(Stream input,string key,CancellationToken token)
+        {
             var bundle=new RuleBundle();
-            using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read))
+            using(input)
             {
+                token.ThrowIfCancellationRequested();
                 // Match the 32 MiB setup ceiling and allow 1 MiB for metadata and rules.
                 if (input.Length<1 || input.Length>33*1024*1024)
                     throw new InvalidDataException("请选择不超过 33 MB 的 ZIP 分享包。");
@@ -81,9 +87,16 @@ namespace LocalAceSwitch
                             catch(InvalidDataException) { throw new InvalidDataException(Labels[i]+"的签名或格式无效。"); }
                         }
                         else if(complete && entry.FullName=="latest.txt" && latest==null)
-                            latest=UpdateFeed.Verify(ReadEntry(entry,UpdateFeed.ManifestLimit,token),key);
+                        {
+                            bundle.latestBytes=ReadEntry(entry,UpdateFeed.ManifestLimit,token);
+                            latest=UpdateFeed.Verify(bundle.latestBytes,key);
+                        }
                         else if(complete && entry.FullName=="share.txt" && bundle.Setup==null)
-                            bundle.Setup=UpdateFeed.VerifySetup(ReadEntry(entry,UpdateFeed.ManifestLimit,token),key);
+                        {
+                            bundle.setupBytes=ReadEntry(entry,UpdateFeed.ManifestLimit,token);
+                            var setupInfo=UpdateFeed.VerifySetup(bundle.setupBytes,key);
+                            bundle.Setup=new ReleaseInfo(setupInfo,bundle.setupBytes,false,false,false);
+                        }
                         else if(!guide && entry.Length<=65536 &&
                             (entry.FullName=="先读我.txt" || entry.FullName=="先读我 - 安装和升级.txt")) guide=true;
                         else if(setup==null && entry.Length<=32*1024*1024 &&
@@ -104,6 +117,101 @@ namespace LocalAceSwitch
                 }
             }
             return bundle;
+        }
+
+        private static void Add(ZipArchive zip,string name,byte[] data)
+        {
+            using(var file=zip.CreateEntry(name,CompressionLevel.Fastest).Open())
+                file.Write(data,0,data.Length);
+        }
+
+        // Never forward an imported ZIP verbatim. Its guide, ZIP metadata and arbitrary
+        // trailing bytes have not been signed. Build a fresh archive from verified data.
+        internal byte[] Repack(string key,string account,RuleBundle previous,
+            Func<ReleaseInfo,byte[]> guide,CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            if(Setup==null || previous!=null && previous.Setup==null)
+                throw new InvalidDataException("仅完整分享包可以离线导出。");
+            var latest=UpdateFeed.Verify(latestBytes,key);
+            var setup=UpdateFeed.VerifySetup(setupBytes,key);
+            if(latest.Version!=setup.Version || latest.Notes!=setup.Notes)
+                throw new InvalidDataException("两份发布清单不匹配。");
+            using(var source=new MemoryStream(installer,false)) UpdateFeed.VerifyPackage(source,setup);
+            if(previous!=null && (setup.Version<previous.Setup.Version ||
+                setup.Version==previous.Setup.Version && (setup.Sha256!=previous.Setup.Sha256 ||
+                    setup.Notes!=previous.Setup.Notes || latest.Sha256!=UpdateFeed.Verify(previous.latestBytes,key).Sha256)))
+                throw new InvalidDataException("已保留原有的已验证分享包。");
+            using(var output=new MemoryStream())
+            {
+                using(var zip=new ZipArchive(output,ZipArchiveMode.Create,true,Encoding.UTF8))
+                {
+                    Add(zip,setup.FileName,installer);
+                    Add(zip,"latest.txt",latestBytes);
+                    Add(zip,"share.txt",setupBytes);
+                    for(int i=0;i<items.Length;i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var cache=new RuleCache(account,key,(RuleChannel)i);
+                        var chosen=items[i];
+                        foreach(var next in new[]{cache.Current,previous==null ? null : previous.items[i]})
+                        {
+                            if(next==null) continue;
+                            if(next.Revision==chosen.Revision && next.Digest!=chosen.Digest)
+                                throw new InvalidDataException(Labels[i]+"同版本内容不一致。");
+                            if(next.Revision>chosen.Revision) chosen=next;
+                        }
+                        chosen=RuleDocument.VerifyChannel(chosen.Bytes,key,(RuleChannel)i);
+                        cache.CheckVersion(chosen);
+                        Add(zip,Names[i],chosen.Bytes);
+                    }
+                    Add(zip,"先读我.txt",guide(setup));
+                }
+                token.ThrowIfCancellationRequested();
+                return output.ToArray();
+            }
+        }
+
+        internal static bool Keep(string path,string key,string account,RuleBundle incoming,
+            Func<ReleaseInfo,byte[]> guide,Action<string,bool> check,CancellationToken token)
+        {
+            // Only replace an authenticated prior archive in a protected location.
+            string parent=Path.GetDirectoryName(path);
+            check(parent,true);
+            RuleBundle prior=null;
+            if(File.Exists(path))
+            {
+                check(path,false);
+                prior=Read(path,key,token);
+                if(prior.Setup==null) throw new InvalidDataException("原离线缓存需要核对。");
+            }
+            byte[] data=incoming.Repack(key,account,prior,guide,token);
+            string temp=Path.Combine(parent,"ace-share-"+Guid.NewGuid().ToString("N")+".zip");
+            bool created=false;
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                using(var file=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                {
+                    created=true;
+                    file.Write(data,0,data.Length);
+                    file.Flush(true);
+                }
+                check(parent,true);
+                check(temp,false);
+                if(Read(temp,key,token).Setup.Sha256!=incoming.Setup.Sha256)
+                    throw new InvalidDataException("临时分享包校验失败。");
+                token.ThrowIfCancellationRequested();
+                if(prior==null) File.Move(temp,path);
+                else
+                {
+                    check(path,false);
+                    File.Replace(temp,path,null);
+                }
+                created=false;
+                return true;
+            }
+            finally { if(created) File.Delete(temp); }
         }
 
         // Caller holds the same settings lock as a single rule update. Preflight every

@@ -446,7 +446,7 @@ namespace LocalAceSwitch
                 active.Select(x=>x.Revision).SequenceEqual(new[]{11,12,13}),"First offline import");
             Check(!File.Exists(Path.Combine(folder,names[0])) && !File.Exists(Path.Combine(folder,names[1])),
                 "Unrelated ZIP files extracted");
-            names[0]="ACE-Mode-Switch-4.30.0-x64.exe";
+            names[0]="ACE-Mode-Switch-4.31.0-x64.exe";
             names[1]="先读我.txt";
             WriteZip(path,names,docs);
             Check(import().All(x=>x==RuleBundle.Result.Identical),"Repeated offline import");
@@ -487,17 +487,42 @@ namespace LocalAceSwitch
                 "Mixed ZIP revisions incorrectly handled");
             Console.WriteLine("PASS both ZIP layouts, signed activation, no extraction, conflicts, invalid archives and older channels");
             names=names.Concat(new[]{"share.txt","latest.txt"}).ToArray();
-            names[0]="ACE-Mode-Switch-4.31-x64.exe";
-            docs=docs.Concat(new[]{Release(rsa,"4.31.0",true,docs[0]),Release(rsa,"4.31.0",false,new byte[]{5})}).ToArray();
+            names[0]="ACE-Mode-Switch-4.32-x64.exe";
+            docs=docs.Concat(new[]{Release(rsa,"4.32.0",true,docs[0]),Release(rsa,"4.32.0",false,new byte[]{5})}).ToArray();
             WriteZip(path,names,docs);
             Check(import().All(x=>x==RuleBundle.Result.Identical || x==RuleBundle.Result.Older),
                 "Full offline bundle should still support independent rule updates");
             var full=RuleBundle.Read(path,key,CancellationToken.None);
-            Check(full.Setup.Version==new Version(4,31,0) && full.Setup.FileName=="ACE-Mode-Switch-4.31.0-x64.exe",
+            Check(full.Setup.Version==new Version(4,32,0) && full.Setup.FileName=="ACE-Mode-Switch-4.32.0-x64.exe",
                 "signed canonical name required");
-            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,31,0,0)),"same-version software install");
-            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,32,0)),"software downgrade");
-            names[0]="ACE-Mode-Switch-4.31.0-x64.exe";
+            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,32,0,0)),"same-version software install");
+            Reject<InvalidOperationException>(()=>full.InstallerFor(new Version(4,33,0)),"software downgrade");
+            Func<ReleaseInfo,byte[]> safeGuide=info=>Encoding.UTF8.GetBytes("Trusted guide");
+            var safe=full.Repack(key,folder,null,safeGuide,CancellationToken.None);
+            var roundtrip=RuleBundle.Read(new MemoryStream(safe,false),key,CancellationToken.None);
+            Check(roundtrip.Setup.Version==full.Setup.Version,"Offline export lost the software version");
+            using(var archive=new ZipArchive(new MemoryStream(safe,false),ZipArchiveMode.Read))
+            {
+                Check(archive.Entries.Count==7 && archive.GetEntry("先读我.txt").Length==13 &&
+                    archive.GetEntry("launchers.txt").Length==active[1].Bytes.Length,"Sanitized guide and current rules");
+                using(var sr=new StreamReader(archive.GetEntry("launchers.txt").Open()))
+                    Check(sr.ReadToEnd()==Encoding.UTF8.GetString(active[1].Bytes),"Cached export leaked a stale rule");
+            }
+            Reject<InvalidDataException>(()=>old.Repack(key,folder,null,safeGuide,CancellationToken.None),"legacy offline export");
+            Reject<OperationCanceledException>(()=>full.Repack(key,folder,null,safeGuide,cancelled),"cancelled offline export");
+            var kept=Path.Combine(folder,"cached.zip");
+            Action<string,bool> trusted=(file,dir)=>Check(dir ? file==folder : Path.GetDirectoryName(file)==folder,"cache boundary");
+            RuleBundle.Keep(kept,key,folder,full,safeGuide,trusted,CancellationToken.None);
+            RuleBundle.Keep(kept,key,folder,roundtrip,safeGuide,trusted,CancellationToken.None);
+            var backup=File.ReadAllBytes(kept);
+            Reject<InvalidDataException>(()=>RuleBundle.Keep(kept,key,folder,old,safeGuide,trusted,CancellationToken.None),"legacy overwrote cache");
+            Reject<UnauthorizedAccessException>(()=>RuleBundle.Keep(kept,key,folder,full,safeGuide,(name,dir)=>{throw new UnauthorizedAccessException();},CancellationToken.None),"path ACL");
+            Check(backup.SequenceEqual(File.ReadAllBytes(kept)),"cache changed after rejection");
+            File.WriteAllBytes(kept,new byte[]{1});
+            Reject<InvalidDataException>(()=>RuleBundle.Keep(kept,key,folder,full,safeGuide,trusted,CancellationToken.None),"unknown cache file replaced");
+            Check(new FileInfo(kept).Length==1,"invalid shared path overwritten");
+            Console.WriteLine("PASS offline re-export with fresh guide, newest verified rule and signed package");
+            names[0]="ACE-Mode-Switch-4.32.0-x64.exe";
             WriteZip(path,names,docs);
             Check(RuleBundle.Read(path,key,CancellationToken.None).Setup.Version==full.Setup.Version,
                 "exported three-part release file name");
@@ -508,13 +533,13 @@ namespace LocalAceSwitch
                 Reject<InvalidDataException>(()=>import(),"changed archive part "+index);
                 docs[index][0]^=1;
             }
-            docs[6]=Release(rsa,"4.32.0",false,new byte[]{5});
+            docs[6]=Release(rsa,"4.33.0",false,new byte[]{5});
             WriteZip(path,names,docs);
             Reject<InvalidDataException>(()=>import(),"two different signed versions");
-            var payload=full.InstallerFor(new Version(4,30,0,0));
+            var payload=full.InstallerFor(new Version(4,31,0,0));
             Check(payload.SequenceEqual(docs[0]),"ZIP changed after review");
             payload[0]^=1;
-            Reject<InvalidDataException>(()=>full.InstallerFor(new Version(4,30,0)),"changed bytes before staging");
+            Reject<InvalidDataException>(()=>full.InstallerFor(new Version(4,31,0)),"changed bytes before staging");
             Console.WriteLine("PASS two signed manifests, installer and rule tamper, no downgrade, legacy and complete bundles");
         }
 
